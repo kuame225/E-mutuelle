@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Plus, X, Loader2, AlertCircle, CheckCircle2, Trash2, Pencil,
-  Wallet, Upload, Image as ImageIcon,
+  Wallet, Upload, Image as ImageIcon, Phone, ShieldCheck,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
@@ -103,9 +103,17 @@ export default function MoyensPaiementPage() {
         <Wallet size={16} />
         <span>
           Ces coordonnées s'affichent directement aux {mot("membres").toLowerCase()} au moment
-          de payer. Sans agrément auprès d'un agrégateur, il n'y a pas de confirmation
-          automatique : chaque {mot("membre_singulier").toLowerCase()} peut déclarer avoir payé,
-          et {mot("bureau_le")} confirme ensuite dans « Paiements déclarés ».
+          de payer : l'argent va directement sur le compte {mot("organisation_de")}, sans passer
+          par Babamoo. Chaque {mot("membre_singulier").toLowerCase()} déclare ensuite son paiement
+          (référence et capture d'écran), et {mot("bureau_le")} confirme dans « Paiements déclarés ».
+        </span>
+      </div>
+
+      <div className="mp-securite">
+        <ShieldCheck size={16} />
+        <span>
+          Toute modification d'un numéro, d'un lien ou d'un code est inscrite au journal
+          d'activité et signalée aux responsables par notification.
         </span>
       </div>
 
@@ -147,7 +155,8 @@ export default function MoyensPaiementPage() {
                 <div className="mp-ligne-meta">
                   {m.lien && <span>{m.lien}</span>}
                   {m.numero && <span>{m.numero}</span>}
-                  {!m.lien && !m.numero && !m.qr_code_chemin && <span>QR code ou instructions seulement</span>}
+                  {m.code_ussd && <span className="mp-ussd-tag"><Phone size={11} /> {m.code_ussd}</span>}
+                  {!m.lien && !m.numero && !m.code_ussd && !m.qr_code_chemin && <span>QR code ou instructions seulement</span>}
                 </div>
               </div>
 
@@ -362,6 +371,7 @@ function ModalMoyen({ moyen, organisationId, nbExistants, onCancel, onDone }) {
   const [libelle, setLibelle] = useState(moyen?.libelle || "");
   const [lien, setLien] = useState(moyen?.lien || "");
   const [numero, setNumero] = useState(moyen?.numero || "");
+  const [codeUssd, setCodeUssd] = useState(moyen?.code_ussd || "");
   const [instructions, setInstructions] = useState(moyen?.instructions || "");
   const [logoFichier, setLogoFichier] = useState(null);
   const [logoApercu, setLogoApercu] = useState(
@@ -397,9 +407,23 @@ function ModalMoyen({ moyen, organisationId, nbExistants, onCancel, onDone }) {
   }
 
   async function valider() {
-    if (!lien.trim() && !numero.trim() && !qrFichier && !moyen?.qr_code_chemin) {
-      setErr("Indiquez au moins un lien, un numéro, ou un QR code.");
+    if (!lien.trim() && !numero.trim() && !codeUssd.trim() && !qrFichier && !moyen?.qr_code_chemin) {
+      setErr("Indiquez au moins un lien, un numéro, un code USSD ou un QR code.");
       return;
+    }
+
+    const ussd = codeUssd.replace(/\s+/g, "");
+    if (ussd && !/^[*#][0-9*#]+#$/.test(ussd)) {
+      setErr("Le code USSD doit commencer par * ou # et finir par # (ex : #144#).");
+      return;
+    }
+
+    if (edition && moyen.numero && numero.trim() !== moyen.numero) {
+      const ok = window.confirm(
+        "Vous changez le numéro qui reçoit les paiements. Les responsables seront prévenus " +
+        "et la modification sera inscrite au journal. Continuer ?"
+      );
+      if (!ok) return;
     }
 
     setEnCours(true);
@@ -444,6 +468,7 @@ function ModalMoyen({ moyen, organisationId, nbExistants, onCancel, onDone }) {
       libelle: libelle.trim() || null,
       lien: lien.trim() || null,
       numero: numero.trim() || null,
+      code_ussd: ussd || null,
       instructions: instructions.trim() || null,
       logo_chemin: logoChemin,
       qr_code_chemin: qrChemin,
@@ -514,6 +539,21 @@ function ModalMoyen({ moyen, organisationId, nbExistants, onCancel, onDone }) {
             onChange={(e) => setNumero(e.target.value)}
             placeholder="Ex : 07 00 00 00 00"
           />
+        </div>
+
+        <div className="mp-champ">
+          <label className="mp-label" htmlFor="mp-ussd">
+            Code USSD <span className="mp-opt">— facultatif, lancé par le bouton « Payer maintenant » (Android)</span>
+          </label>
+          <input
+            id="mp-ussd" className="mp-fld" value={codeUssd}
+            onChange={(e) => setCodeUssd(e.target.value)}
+            placeholder="Ex : #144#" inputMode="tel"
+          />
+          <span className="mp-aide">
+            Le code qui ouvre le menu de paiement de votre opérateur. Vérifiez-le sur votre
+            téléphone avant de l'enregistrer.
+          </span>
         </div>
 
         <div className="mp-champ">
@@ -599,6 +639,19 @@ const CSS = `
   border-radius:${R.md}px; padding:12px 15px;
   font-size:13px; color:${C.textMuted}; line-height:1.55;
 }
+
+.mp-securite{
+  display:flex; align-items:flex-start; gap:9px;
+  background:#ECFDF5; border:1px solid #A7F3D0;
+  border-radius:${R.md}px; padding:10px 15px;
+  font-size:12.5px; color:${C.success}; line-height:1.5;
+}
+.mp-ussd-tag{
+  display:inline-flex; align-items:center; gap:4px;
+  background:${PALETTE.blue50}; color:${C.primary};
+  border-radius:${R.pill}px; padding:1px 8px; font-weight:600;
+}
+.mp-aide{ font-size:12px; color:${C.textSubtle}; line-height:1.45; }
 
 /* ---- Intégration Wave ---- */
 .mp-wave{

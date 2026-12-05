@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import {
   LogOut, UserCircle2, ArrowLeft, PowerOff, ShieldOff, ShieldCheck, CheckCircle2,
   Users2, GraduationCap, Award, FileBarChart2, WifiOff, AlertTriangle,
+  Smartphone, Wallet, Copy, Check, ExternalLink, Phone, ImagePlus, X as IconeFermer,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { supabase } from "./supabaseClient";
 import { sauverCache, lireCache, ressembleAUneCoupureReseau } from "./offlineCache";
 import { notifierMembre } from "./notifier";
-import { C, R, S, SHADOW, PALETTE } from "./theme";
+import { C, R, S, SHADOW, PALETTE, mono } from "./theme";
 
 import WelcomeScreen from "./WelcomeScreen";
 import LandingPage from "./LandingPage";
@@ -968,7 +969,13 @@ function MembreCotisations({ membre }) {
   async function telechargerHistorique() {
     setTelechargementHistorique(true);
     try {
-      await genererHistorique({ membre, cotisations, params });
+      // Cotisations périodiques uniquement : le document est bâti sur des
+      // périodes AAAA-MM, une cotisation exceptionnelle n'y a pas sa place.
+      await genererHistorique({
+        membre,
+        cotisations: cotisations.filter((c) => c.type !== "exceptionnelle"),
+        params,
+      });
     } catch (e) {
       setWaveErreur("Impossible de générer le document pour le moment.");
     }
@@ -1029,7 +1036,16 @@ function MembreCotisations({ membre }) {
   const declarationEnAttentePour = (cotisationId) =>
     declarations.some((d) => d.cotisation_id === cotisationId || d.cotisation_ids?.includes(cotisationId));
 
-  const cotisationsImpayees = cotisations.filter((c) => c.statut !== "paye" && !declarationEnAttentePour(c.id));
+  // Les cotisations exceptionnelles (facultatives) ont leur propre section :
+  // elles n'entrent ni dans la frise, ni dans la progression annuelle, ni
+  // dans la carte « À régler », ni dans le paiement groupé.
+  const periodiques = cotisations.filter((c) => c.type !== "exceptionnelle");
+  const exceptionnelles = cotisations.filter((c) => c.type === "exceptionnelle");
+  const exceptionnellesImpayees = exceptionnelles.filter(
+    (c) => c.statut !== "paye" && !declarationEnAttentePour(c.id)
+  );
+
+  const cotisationsImpayees = periodiques.filter((c) => c.statut !== "paye" && !declarationEnAttentePour(c.id));
   const cotisationsSelectionnees = cotisations.filter((c) => selection.includes(c.id));
   const totalSelection = cotisationsSelectionnees.reduce(
     (s, c) => s + ((c.montant_du || 0) - (c.montant_paye || 0)), 0
@@ -1045,7 +1061,7 @@ function MembreCotisations({ membre }) {
   // affiché dans la carte de statut pour donner une vue d'ensemble sans
   // que le membre ait à faire le calcul lui-même.
   const anneeCourante = new Date().getFullYear();
-  const cotisationsAnnee = cotisations.filter((c) => c.periode?.startsWith(String(anneeCourante)));
+  const cotisationsAnnee = periodiques.filter((c) => c.periode?.startsWith(String(anneeCourante)));
   const totalDuAnnee = cotisationsAnnee.reduce((s, c) => s + (c.montant_du || 0), 0);
   const totalPayeAnnee = cotisationsAnnee.reduce((s, c) => s + (c.montant_paye || 0), 0);
   const pourcentageAnnee = totalDuAnnee > 0 ? Math.round((totalPayeAnnee / totalDuAnnee) * 100) : 0;
@@ -1054,7 +1070,7 @@ function MembreCotisations({ membre }) {
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
         <h2 style={{ ...titrePage, marginBottom: 0 }}>Mes cotisations</h2>
-        {cotisations.length > 0 && (
+        {periodiques.length > 0 && (
           <button
             onClick={telechargerHistorique}
             disabled={telechargementHistorique}
@@ -1072,7 +1088,7 @@ function MembreCotisations({ membre }) {
       </div>
 
       {/* ---- Statut de cotisation + régularité + progression annuelle ---- */}
-      {cotisations.length > 0 && (
+      {periodiques.length > 0 && (
         <div style={{
           position: "relative", overflow: "hidden",
           background: `linear-gradient(135deg, ${PALETTE.blue800}, ${PALETTE.blue600})`,
@@ -1175,6 +1191,92 @@ function MembreCotisations({ membre }) {
         </div>
       )}
 
+      {/* ---- Cotisations exceptionnelles (facultatives) ---- */}
+      {exceptionnelles.length > 0 && (
+        <div style={{ marginBottom: 16, fontFamily: POLICE_MEMBRE }}>
+          <div style={{ fontSize: 12, color: C.textSubtle, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".02em", marginBottom: 8 }}>
+            Cotisation exceptionnelle
+          </div>
+
+          {exceptionnelles.map((c) => {
+            const reste = (c.montant_du || 0) - (c.montant_paye || 0);
+            const payee = c.statut === "paye";
+            const enAttente = declarationEnAttentePour(c.id);
+
+            return (
+              <div
+                key={c.id}
+                style={{
+                  background: C.surface, borderRadius: R.xl, padding: 16, marginBottom: 10,
+                  border: `1.5px solid ${payee ? C.border : PALETTE.blue100}`, boxShadow: SHADOW.xs,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 15.5, fontWeight: 700 }}>
+                      {c.motif || "Cotisation exceptionnelle"}
+                    </div>
+                    <div style={{ fontSize: 13, color: C.textMuted, marginTop: 3 }}>
+                      {payee ? `${montant(c.montant_du)} FCFA réglés` : `${montant(reste)} FCFA restants`}
+                      {!payee && c.date_limite && (
+                        <> · avant le {new Date(c.date_limite).toLocaleDateString("fr-FR")}</>
+                      )}
+                    </div>
+                  </div>
+                  {payee && <span style={{ ...badge, background: C.successSoft, color: C.success }}>Payé</span>}
+                  {c.statut === "partiel" && <span style={{ ...badge, background: C.warningSoft, color: C.warning }}>Partiel</span>}
+                </div>
+
+                {!payee && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+                    {waveActif && (
+                      <button
+                        onClick={() => payerAvecWave(c)}
+                        disabled={waveEnCours === c.id}
+                        style={{
+                          background: C.primary, border: "none", color: "#fff",
+                          borderRadius: 10, padding: "10px 18px", cursor: "pointer",
+                          fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
+                        }}
+                      >
+                        {waveEnCours === c.id ? "Redirection…" : "Payer avec Wave"}
+                      </button>
+                    )}
+
+                    {enAttente ? (
+                      <span style={{ fontSize: 12.5, color: C.textSubtle, alignSelf: "center" }}>
+                        Déclaration envoyée, en attente de confirmation.
+                      </span>
+                    ) : moyens.length > 0 ? (
+                      <button
+                        onClick={() => setDeclarationOuverte(c)}
+                        style={{
+                          background: waveActif ? "transparent" : C.primary,
+                          border: waveActif ? `1.5px solid ${C.border}` : "none",
+                          color: waveActif ? C.text : "#fff",
+                          borderRadius: 10, padding: "10px 18px", cursor: "pointer",
+                          fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
+                        }}
+                      >
+                        J'ai payé
+                      </button>
+                    ) : !waveActif ? (
+                      <span style={{ fontSize: 12.5, color: C.textSubtle }}>
+                        Aucun moyen de paiement configuré pour le moment — contactez le Bureau.
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+
+                <div style={{ fontSize: 11.5, color: C.textSubtle, marginTop: 10 }}>
+                  Facultative : elle n'affecte pas votre statut de cotisation.
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {depuisCache && (
         <div style={{
           display: "flex", alignItems: "center", gap: 8, background: "#FEF3C7",
@@ -1188,7 +1290,9 @@ function MembreCotisations({ membre }) {
         </div>
       )}
 
-      {moyens.length > 0 && cotisationsImpayees.length > 0 && <MoyensPaiementApercu moyens={moyens} />}
+      {moyens.length > 0 && (cotisationsImpayees.length > 0 || exceptionnellesImpayees.length > 0) && (
+        <MoyensPaiementApercu moyens={moyens} />
+      )}
 
       {waveErreur && (
         <div style={{ background: C.dangerSoft, color: C.danger, borderRadius: 10, padding: 12, fontSize: 13, marginBottom: 14 }}>
@@ -1245,9 +1349,9 @@ function MembreCotisations({ membre }) {
 
       {cotisations.length === 0 ? (
         <div style={carteVide}>Aucune cotisation pour le moment.</div>
-      ) : (
+      ) : periodiques.length > 0 && (
         <div style={carteListe}>
-          {cotisations.map((c, i) => {
+          {periodiques.map((c, i) => {
             const st = c.statut === "paye"
               ? { bg: C.successSoft, fg: C.success, label: "Payé" }
               : c.statut === "partiel"
@@ -1262,7 +1366,7 @@ function MembreCotisations({ membre }) {
                 style={{
                   display: "flex", gap: 12,
                   padding: "14px 18px",
-                  borderBottom: i < cotisations.length - 1
+                  borderBottom: i < periodiques.length - 1
                     ? `1px solid ${C.border}` : "none",
                 }}
               >
@@ -1271,7 +1375,7 @@ function MembreCotisations({ membre }) {
                     plutôt qu'une liste plate. */}
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 12, flexShrink: 0, paddingTop: 4 }}>
                   <div style={{ width: 10, height: 10, borderRadius: "50%", background: st.fg, flexShrink: 0 }} />
-                  {i < cotisations.length - 1 && (
+                  {i < periodiques.length - 1 && (
                     <div style={{ width: 2, flex: 1, minHeight: 18, background: C.border, marginTop: 4 }} />
                   )}
                 </div>
@@ -2303,62 +2407,235 @@ function ModalDeclarerPaiementMembre({ membre, produit, moyens, onClose, onDone 
   );
 }
 
-function MoyensPaiementApercu({ moyens }) {
-  const LABELS = { wave: "Wave", orange_money: "Orange Money", mtn_money: "MTN Money", moov_money: "Moov Money", autre: "Autre" };
+/* ---------------- Moyens de paiement (espace membre) ---------------- */
+
+const POLICE_MEMBRE = "'Inter', system-ui, sans-serif";
+
+const LIBELLES_MOYEN = {
+  wave: "Wave", orange_money: "Orange Money", mtn_money: "MTN Money",
+  moov_money: "Moov Money", autre: "Autre moyen",
+};
+
+// Une teinte douce et une icône par type : un repère visuel, jamais un logo
+// de marque. Un logo téléversé par le Bureau remplace toujours cette pastille.
+const STYLES_MOYEN = {
+  wave:         { Icon: Smartphone, teinte: PALETTE.blue600,   genre: "Paiement mobile" },
+  orange_money: { Icon: Smartphone, teinte: PALETTE.orange600, genre: "Mobile Money" },
+  mtn_money:    { Icon: Smartphone, teinte: "#B7791F",         genre: "Mobile Money" },
+  moov_money:   { Icon: Smartphone, teinte: PALETTE.violet600, genre: "Mobile Money" },
+  autre:        { Icon: Wallet,     teinte: PALETTE.grey500,   genre: "Autre moyen" },
+};
+
+const CHAMP_MEMBRE = {
+  width: "100%", padding: "12px 14px", borderRadius: R.md,
+  border: `1.5px solid ${C.border}`, background: "#fff", color: C.text,
+  fontFamily: POLICE_MEMBRE, fontSize: 14, boxSizing: "border-box",
+};
+
+function infosMoyen(m) {
+  const style = STYLES_MOYEN[m.type] || STYLES_MOYEN.autre;
+  const nom = m.libelle || LIBELLES_MOYEN[m.type] || m.type || "Moyen de paiement";
+  const logoUrl = m.logo_chemin
+    ? supabase.storage.from("qr-paiement").getPublicUrl(m.logo_chemin).data.publicUrl
+    : null;
+  return { ...style, nom, logoUrl };
+}
+
+function PastilleMoyen({ moyen, taille = 42 }) {
+  const { Icon, teinte, nom, logoUrl } = infosMoyen(moyen);
+
+  if (logoUrl) {
+    return (
+      <img
+        src={logoUrl} alt={nom}
+        style={{
+          width: taille, height: taille, borderRadius: 12, objectFit: "cover",
+          flexShrink: 0, border: `1px solid ${C.border}`, background: "#fff",
+        }}
+      />
+    );
+  }
+
   return (
-    <div style={{ ...carteVide, textAlign: "left", padding: "14px 18px", marginBottom: 14 }}>
-      <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 10 }}>Comment payer</div>
+    <span
+      aria-hidden="true"
+      style={{
+        width: taille, height: taille, borderRadius: 12, flexShrink: 0,
+        background: teinte + "1A", color: teinte,
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}
+    >
+      <Icon size={Math.round(taille * 0.48)} strokeWidth={2} />
+    </span>
+  );
+}
+
+function BoutonCopier({ valeur, libelle = "Copier le numéro" }) {
+  const [copie, setCopie] = useState(false);
+
+  async function copier(e) {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(String(valeur));
+      setCopie(true);
+      setTimeout(() => setCopie(false), 1800);
+    } catch {
+      // Presse-papiers indisponible : le numéro reste affiché et sélectionnable.
+    }
+  }
+
+  return (
+    <button
+      type="button" onClick={copier} aria-label={libelle}
+      style={{
+        display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0,
+        border: `1px solid ${copie ? C.success + "55" : C.border}`,
+        background: copie ? C.successSoft : "#fff",
+        color: copie ? C.success : C.textMuted,
+        borderRadius: R.pill, padding: "5px 11px", cursor: "pointer",
+        fontFamily: POLICE_MEMBRE, fontSize: 12, fontWeight: 600,
+      }}
+    >
+      {copie ? <Check size={13} /> : <Copy size={13} />}
+      {copie ? "Copié" : "Copier"}
+    </button>
+  );
+}
+
+// Les navigateurs d'iPhone refusent d'ouvrir un code contenant * ou # depuis
+// une page web : sur ces appareils, on affiche le code à composer à la main.
+const EST_IOS = typeof navigator !== "undefined"
+  && /iPad|iPhone|iPod/.test(navigator.userAgent || "");
+
+// Numéro, code USSD, instructions et lien d'un moyen de paiement — partagé
+// par la carte « Comment payer » et la fenêtre de déclaration.
+// montantAPayer (facultatif) : affiche le montant exact avec un bouton Copier.
+function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null }) {
+  const ussd = (moyen.code_ussd || "").replace(/\s+/g, "");
+  const ligne = {
+    display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
+    marginTop: 8, background: fond, borderRadius: R.md, padding: "8px 8px 8px 12px",
+  };
+  const valeur = {
+    ...mono, fontSize: 15, fontWeight: 600, color: C.text,
+    letterSpacing: ".02em", wordBreak: "break-all",
+  };
+  const etiquette = { display: "block", fontFamily: POLICE_MEMBRE, fontSize: 11, fontWeight: 600, color: C.textSubtle, letterSpacing: 0 };
+
+  return (
+    <>
+      {moyen.numero && (
+        <div style={ligne}>
+          <span style={valeur}>
+            <span style={etiquette}>Numéro</span>
+            {moyen.numero}
+          </span>
+          <BoutonCopier valeur={moyen.numero} />
+        </div>
+      )}
+
+      {montantAPayer > 0 && (
+        <div style={ligne}>
+          <span style={valeur}>
+            <span style={etiquette}>Montant exact</span>
+            {montant(montantAPayer)} FCFA
+          </span>
+          <BoutonCopier valeur={montantAPayer} libelle="Copier le montant" />
+        </div>
+      )}
+
+      {ussd && !EST_IOS && (
+        <a
+          href={`tel:${encodeURIComponent(ussd)}`}
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+            marginTop: 10, background: C.primary, color: "#fff", textDecoration: "none",
+            borderRadius: R.md, padding: "12px 14px", fontSize: 14, fontWeight: 700,
+          }}
+        >
+          <Phone size={16} /> Payer maintenant ({ussd})
+        </a>
+      )}
+
+      {ussd && EST_IOS && (
+        <div style={ligne}>
+          <span style={valeur}>
+            <span style={etiquette}>Composez sur votre téléphone</span>
+            {ussd}
+          </span>
+          <BoutonCopier valeur={ussd} libelle="Copier le code" />
+        </div>
+      )}
+
+      {moyen.instructions && (
+        <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 8, lineHeight: 1.55 }}>
+          {moyen.instructions}
+        </div>
+      )}
+
+      {moyen.lien && (
+        <a
+          href={moyen.lien} target="_blank" rel="noreferrer"
+          style={{
+            display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10,
+            fontSize: 12.5, fontWeight: 600, color: C.primary, textDecoration: "none",
+            background: PALETTE.blue50, borderRadius: R.pill, padding: "6px 13px",
+          }}
+        >
+          <ExternalLink size={13} /> {ussd ? "Ou payer avec le lien" : "Payer avec le lien"}
+        </a>
+      )}
+
+      {!moyen.numero && !ussd && !moyen.instructions && !moyen.lien && (
+        <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 6 }}>
+          Demandez les modalités de paiement au Bureau.
+        </div>
+      )}
+    </>
+  );
+}
+
+function MoyensPaiementApercu({ moyens }) {
+  return (
+    <section style={{
+      background: C.surface, border: `1px solid ${C.border}`, borderRadius: R.xl,
+      boxShadow: SHADOW.xs, overflow: "hidden", marginBottom: 14,
+      fontFamily: POLICE_MEMBRE, textAlign: "left",
+    }}>
+      <div style={{ padding: "16px 18px 14px" }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>Comment payer</div>
+        <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 3, lineHeight: 1.5 }}>
+          Payez avec l'un des moyens ci-dessous, puis touchez « J'ai payé » pour prévenir le Bureau.
+        </div>
+      </div>
+
       {moyens.map((m) => {
-        const logoUrl = m.logo_chemin
-          ? supabase.storage.from("qr-paiement").getPublicUrl(m.logo_chemin).data.publicUrl
-          : null;
-        const nom = m.libelle || LABELS[m.type] || m.type;
-
+        const { nom, genre } = infosMoyen(m);
         return (
-          <div key={m.id} style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 12 }}>
-            {m.lien ? (
-              <a href={m.lien} target="_blank" rel="noreferrer" style={{ flexShrink: 0 }}>
-                {logoUrl ? (
-                  <img
-                    src={logoUrl} alt={nom}
-                    style={{ width: 34, height: 34, borderRadius: 8, objectFit: "cover", cursor: "pointer", border: `1px solid ${C.border}` }}
-                  />
-                ) : (
-                  <div style={{
-                    width: 34, height: 34, borderRadius: 8, cursor: "pointer",
-                    background: C.primaryLight + "22", color: C.primary,
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    fontWeight: 700, fontSize: 13,
-                  }}>
-                    {(nom || "?").charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </a>
-            ) : logoUrl ? (
-              <img
-                src={logoUrl} alt={nom}
-                style={{ width: 34, height: 34, borderRadius: 8, objectFit: "cover", flexShrink: 0, border: `1px solid ${C.border}` }}
-              />
-            ) : (
-              <div style={{
-                width: 34, height: 34, borderRadius: 8, flexShrink: 0,
-                background: C.primaryLight + "22", color: C.primary,
-                display: "flex", alignItems: "center", justifyContent: "center",
-                fontWeight: 700, fontSize: 13,
-              }}>
-                {(nom || "?").charAt(0).toUpperCase()}
+          <div
+            key={m.id}
+            style={{
+              display: "flex", alignItems: "flex-start", gap: 13,
+              padding: "14px 18px", borderTop: `1px solid ${C.border}`,
+            }}
+          >
+            <PastilleMoyen moyen={m} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>{nom}</span>
+                <span style={{
+                  fontSize: 11, fontWeight: 600, color: C.textSubtle,
+                  background: C.bg, borderRadius: R.pill, padding: "2px 9px",
+                }}>
+                  {genre}
+                </span>
               </div>
-            )}
-
-            <div style={{ flex: 1, fontSize: 13, color: C.textMuted }}>
-              <strong style={{ color: C.text }}>{nom}</strong>
-              {m.numero && <div style={{ marginTop: 2 }}>{m.numero}</div>}
-              {m.instructions && <div style={{ fontSize: 12.5, marginTop: 2 }}>{m.instructions}</div>}
+              <DetailsMoyen moyen={m} />
             </div>
           </div>
         );
       })}
-    </div>
+    </section>
   );
 }
 
@@ -2379,12 +2656,26 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
   const [montantSaisi, setMontantSaisi] = useState(String(restant));
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [preuve, setPreuve] = useState(null);
+  const [preuveApercu, setPreuveApercu] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState("");
 
-  // Même libellés que MoyensPaiementApercu — cohérence d'affichage entre
-  // le récapitulatif "Comment payer" et cet écran de déclaration.
-  const LABELS_MOYEN = { wave: "Wave", orange_money: "Orange Money", mtn_money: "MTN Money", moov_money: "Moov Money", autre: "Autre" };
+  function choisirPreuve(e) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { setErreur("Choisissez une image (capture d'écran)."); return; }
+    if (f.size > 3 * 1024 * 1024) { setErreur("Image trop lourde (3 Mo maximum)."); return; }
+    setErreur("");
+    setPreuve(f);
+    setPreuveApercu(URL.createObjectURL(f));
+  }
+
+  function retirerPreuve() {
+    setPreuve(null);
+    setPreuveApercu(null);
+  }
 
   async function envoyer() {
     const m = parseInt(montantSaisi, 10);
@@ -2393,6 +2684,23 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
     setEnCours(true);
     setErreur("");
 
+    // 1. La capture d'abord : rangée dans le dossier du membre, dans un
+    //    bucket privé que seuls ce membre et le Bureau peuvent lire.
+    let preuveChemin = null;
+    if (preuve) {
+      const ext = (preuve.name.split(".").pop() || "jpg").toLowerCase();
+      preuveChemin = `${membre.organisation_id}/${membre.id}/${crypto.randomUUID()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from("preuves-paiement")
+        .upload(preuveChemin, preuve, { contentType: preuve.type });
+      if (upErr) {
+        setEnCours(false);
+        setErreur("La capture n'a pas pu être envoyée : " + upErr.message);
+        return;
+      }
+    }
+
+    // 2. Puis la déclaration elle-même.
     const { error } = await supabase.from("declarations_paiement").insert({
       organisation_id: membre.organisation_id,
       membre_id: membre.id,
@@ -2402,11 +2710,21 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
       montant: m,
       reference: reference.trim() || null,
       note: note.trim() || null,
+      preuve_chemin: preuveChemin,
     });
 
     setEnCours(false);
 
-    if (error) { setErreur(error.message); return; }
+    if (error) {
+      // Déclaration refusée : on ne laisse pas une capture orpheline.
+      if (preuveChemin) await supabase.storage.from("preuves-paiement").remove([preuveChemin]);
+      setErreur(
+        error.code === "23505"
+          ? "Cette référence a déjà été déclarée. Vérifiez le numéro de transaction dans votre SMS de confirmation."
+          : error.message
+      );
+      return;
+    }
     onDone();
   }
 
@@ -2421,7 +2739,7 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ background: "#fff", borderRadius: 20, width: "100%", maxWidth: 420, overflow: "hidden", margin: "auto" }}
+        style={{ background: "#fff", borderRadius: 20, width: "100%", maxWidth: 420, overflow: "hidden", margin: "auto", fontFamily: POLICE_MEMBRE }}
       >
         {/* ---- Bandeau ---- */}
         <div style={{
@@ -2437,7 +2755,7 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
           <div style={{ position: "relative" }}>
             <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.35 }}>
               Finaliser votre paiement{" "}
-              {groupe ? `de ${liste.length} échéances` : `pour ${formatPeriode(liste[0].periode)}`}
+              {groupe ? `de ${liste.length} échéances` : `pour ${libelleCotisation(liste[0])}`}
             </div>
             <span style={{
               display: "inline-flex", marginTop: 8,
@@ -2457,87 +2775,143 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
             background: C.bg, border: `1px solid ${C.border}`, borderRadius: 12,
             padding: "13px 15px", marginBottom: 16,
           }}>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 700 }}>
                 {groupe
-                  ? `${liste.length} échéances (${liste.map((c) => formatPeriode(c.periode)).join(", ")})`
-                  : formatPeriode(liste[0].periode)}
+                  ? `${liste.length} échéances (${liste.map((c) => libelleCotisation(c)).join(", ")})`
+                  : libelleCotisation(liste[0])}
               </div>
-              <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 2 }}>Cotisation</div>
+              <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 2 }}>
+                {liste[0]?.type === "exceptionnelle" ? "Cotisation exceptionnelle" : "Cotisation"}
+              </div>
             </div>
-            <div style={{ fontSize: 17, fontWeight: 700 }}>{montant(restant)} FCFA</div>
+            <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0, marginLeft: 12 }}>{montant(restant)} FCFA</div>
           </div>
 
           {/* ---- Mode de paiement ---- */}
-          {moyens.length > 0 && (
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Mode de paiement</label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
-                {moyens.map((m) => {
-                  const actif = moyenId === m.id;
-                  const nom = m.libelle || LABELS_MOYEN[m.type] || m.type;
-                  const logoUrl = m.logo_chemin
-                    ? supabase.storage.from("qr-paiement").getPublicUrl(m.logo_chemin).data.publicUrl
-                    : null;
-
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setMoyenId(m.id)}
-                      style={{
-                        display: "flex", alignItems: "center", gap: 8,
-                        border: `1.5px solid ${actif ? C.primary : C.border}`,
-                        background: actif ? PALETTE.blue50 : "#fff",
-                        borderRadius: 10, padding: "9px 11px", cursor: "pointer",
-                        fontFamily: "inherit", textAlign: "left",
-                      }}
-                    >
-                      {logoUrl ? (
-                        <img src={logoUrl} alt="" style={{ width: 26, height: 26, borderRadius: 7, objectFit: "cover", flexShrink: 0 }} />
-                      ) : (
-                        <span style={{
-                          width: 26, height: 26, borderRadius: 7, flexShrink: 0,
-                          background: actif ? C.primary : PALETTE.grey200,
-                          color: actif ? "#fff" : C.textSubtle,
-                          display: "flex", alignItems: "center", justifyContent: "center",
-                          fontSize: 12, fontWeight: 700,
-                        }}>
-                          {(nom || "?").charAt(0).toUpperCase()}
+          {moyens.length > 0 && (() => {
+            const choisi = moyens.find((m) => m.id === moyenId) || moyens[0];
+            return (
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Moyen de paiement utilisé</label>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+                  {moyens.map((m) => {
+                    const actif = choisi.id === m.id;
+                    const { nom, genre } = infosMoyen(m);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMoyenId(m.id)}
+                        aria-pressed={actif}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 12, width: "100%",
+                          border: `1.5px solid ${actif ? C.primary : C.border}`,
+                          background: actif ? PALETTE.blue50 : "#fff",
+                          borderRadius: R.md, padding: "11px 13px", cursor: "pointer",
+                          fontFamily: "inherit", textAlign: "left",
+                        }}
+                      >
+                        <PastilleMoyen moyen={m} taille={38} />
+                        <span style={{ flex: 1, minWidth: 0 }}>
+                          <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: actif ? C.primary : C.text }}>
+                            {nom}
+                          </span>
+                          <span style={{ display: "block", fontSize: 12, color: C.textSubtle, marginTop: 1 }}>
+                            {m.numero || genre}
+                          </span>
                         </span>
-                      )}
-                      <span style={{ fontSize: 12.5, fontWeight: 600, color: actif ? C.primary : C.text, lineHeight: 1.25 }}>
-                        {nom}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 20, height: 20, borderRadius: "50%", flexShrink: 0,
+                            border: `2px solid ${actif ? C.primary : PALETTE.grey300}`,
+                            background: actif ? C.primary : "#fff",
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                          }}
+                        >
+                          {actif && <Check size={12} color="#fff" strokeWidth={3} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Comment régler avec le moyen choisi : numéro, consignes, lien */}
+                <div style={{ marginTop: 10, background: C.bg, borderRadius: R.md, padding: "4px 14px 12px" }}>
+                  {choisi.numero && (
+                    <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 10 }}>
+                      Envoyez {montant(restant)} FCFA au
+                    </div>
+                  )}
+                  <DetailsMoyen moyen={choisi} fond="#fff" montantAPayer={restant} />
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div style={{ marginBottom: 12 }}>
             <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Montant payé</label>
-            <input
-              type="number" value={montantSaisi} onChange={(e) => setMontantSaisi(e.target.value)}
-              style={{ width: "100%", marginTop: 6, padding: 10, borderRadius: 8, border: `1.5px solid ${C.border}`, fontFamily: "inherit", fontSize: 14, boxSizing: "border-box" }}
-            />
+            <div style={{ position: "relative", marginTop: 6 }}>
+              <input
+                type="number" inputMode="numeric" value={montantSaisi}
+                onChange={(e) => setMontantSaisi(e.target.value)}
+                style={{ ...CHAMP_MEMBRE, paddingRight: 64, fontSize: 16, fontWeight: 700 }}
+              />
+              <span style={{
+                position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)",
+                fontSize: 12.5, fontWeight: 600, color: C.textSubtle, pointerEvents: "none",
+              }}>
+                FCFA
+              </span>
+            </div>
           </div>
 
           <div style={{ marginBottom: 12 }}>
-            <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Référence — facultative</label>
+            <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Référence de la transaction</label>
             <input
               value={reference} onChange={(e) => setReference(e.target.value)}
-              placeholder="Numéro de transaction, si vous l'avez"
-              style={{ width: "100%", marginTop: 6, padding: 10, borderRadius: 8, border: `1.5px solid ${C.border}`, fontFamily: "inherit", fontSize: 14, boxSizing: "border-box" }}
+              placeholder="Ex : CI251205.1830.A12345"
+              style={{ ...CHAMP_MEMBRE, marginTop: 6 }}
             />
+            <div style={{ fontSize: 11.5, color: C.textSubtle, marginTop: 5, lineHeight: 1.45 }}>
+              Vous la trouverez dans le SMS de confirmation reçu après le paiement.
+              Elle permet au Bureau de vérifier plus vite.
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 12 }}>
+            <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Capture d'écran — facultative</label>
+            {preuveApercu ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 6 }}>
+                <img src={preuveApercu} alt="Capture jointe" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 10, border: `1px solid ${C.border}` }} />
+                <span style={{ flex: 1, fontSize: 12.5, color: C.textMuted }}>Capture jointe</span>
+                <button
+                  type="button" onClick={retirerPreuve} aria-label="Retirer la capture"
+                  style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 8, padding: 6, cursor: "pointer", display: "flex" }}
+                >
+                  <IconeFermer size={15} color={C.textMuted} />
+                </button>
+              </div>
+            ) : (
+              <label
+                style={{
+                  display: "flex", alignItems: "center", gap: 9, marginTop: 6, cursor: "pointer",
+                  border: `1.5px dashed ${C.border}`, borderRadius: R.md, padding: "12px 14px",
+                  fontSize: 13.5, color: C.textMuted,
+                }}
+              >
+                <ImagePlus size={18} /> Joindre la capture du SMS ou de l'appli
+                <input type="file" accept="image/*" onChange={choisirPreuve} style={{ display: "none" }} />
+              </label>
+            )}
           </div>
 
           <div style={{ marginBottom: 16 }}>
             <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Note — facultative</label>
             <input
               value={note} onChange={(e) => setNote(e.target.value)}
-              style={{ width: "100%", marginTop: 6, padding: 10, borderRadius: 8, border: `1.5px solid ${C.border}`, fontFamily: "inherit", fontSize: 14, boxSizing: "border-box" }}
+              style={{ ...CHAMP_MEMBRE, marginTop: 6 }}
             />
           </div>
 
@@ -2546,6 +2920,10 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
               {erreur}
             </div>
           )}
+
+          <div style={{ fontSize: 12, color: C.textSubtle, lineHeight: 1.5, marginBottom: 12 }}>
+            Votre déclaration est transmise au Bureau, qui la confirme après vérification.
+          </div>
 
           <div style={{ display: "flex", gap: 10 }}>
             <button
@@ -2558,7 +2936,7 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
               onClick={envoyer} disabled={enCours}
               style={{ flex: 2, background: C.primary, border: "none", color: "#fff", borderRadius: 10, padding: "12px 0", cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}
             >
-              {enCours ? "Envoi…" : "Payer maintenant"}
+              {enCours ? "Envoi…" : "Envoyer ma déclaration"}
             </button>
           </div>
         </div>
@@ -3625,6 +4003,14 @@ function formatPeriode(periode) {
   const [annee, m] = String(periode).split("-");
   const index = parseInt(m, 10) - 1;
   return mois[index] ? `${mois[index]} ${annee}` : periode;
+}
+
+// Libellé d'une cotisation : le motif pour une exceptionnelle, le mois
+// pour une périodique.
+function libelleCotisation(c) {
+  return c.type === "exceptionnelle"
+    ? `« ${c.motif || "cotisation exceptionnelle"} »`
+    : formatPeriode(c.periode);
 }
 
 /* ---------------- Racine ---------------- */

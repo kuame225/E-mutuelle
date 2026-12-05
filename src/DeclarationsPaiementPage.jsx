@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
-  Loader2, AlertCircle, CheckCircle2, X, Check, Clock,
+  Loader2, AlertCircle, CheckCircle2, X, Check, Clock, Image as ImageIcon, AlertTriangle,
 } from "lucide-react";
+import { notifierMembre } from "./notifier";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
@@ -24,6 +25,20 @@ const TYPES_LABEL = {
   wave: "Wave", orange_money: "Orange Money", mtn_money: "MTN Money",
   moov_money: "Moov Money", autre: "Autre",
 };
+
+const BUCKET_PREUVES = "preuves-paiement";
+const DELAI_ALERTE_H = 48;
+
+function heuresDepuis(date) {
+  return (Date.now() - new Date(date).getTime()) / 36e5;
+}
+
+function depuisQuand(date) {
+  const h = heuresDepuis(date);
+  if (h < 24) return `${Math.max(1, Math.floor(h))} h`;
+  const j = Math.floor(h / 24);
+  return `${j} jour${j > 1 ? "s" : ""}`;
+}
 
 const FILTRES = [
   { id: "en_attente", label: "En attente" },
@@ -70,12 +85,52 @@ export default function DeclarationsPaiementPage() {
     setTimeout(() => setMessage(null), 3500);
   }
 
+  // Toute décision (confirmation ou rejet) passe par ici : c'est donc le
+  // seul endroit où prévenir le membre. La notification est non bloquante —
+  // une alerte manquée ne remet jamais en cause une décision enregistrée.
   async function marquerTraitee(id, statut, extra = {}) {
     const { data: userData } = await supabase.auth.getUser();
-    return supabase
+    const res = await supabase
       .from("declarations_paiement")
       .update({ statut, traite_par: userData.user?.id, traite_le: new Date().toISOString(), ...extra })
-      .eq("id", id);
+      .eq("id", id)
+      .select("membre_id, montant, organisation_id")
+      .maybeSingle();
+
+    if (!res.error && res.data?.membre_id) {
+      prevenirMembre(res.data, statut, extra.motif_rejet);
+    }
+    return res;
+  }
+
+  function prevenirMembre(decl, statut, motif) {
+    const somme = `${montant(decl.montant)} FCFA`;
+    const contenu = statut === "confirmee"
+      ? { titre: "Paiement confirmé ✓", message: `Votre paiement de ${somme} a été confirmé. Votre reçu est disponible.` }
+      : {
+          titre: "Paiement non confirmé",
+          message: `Votre déclaration de ${somme} n'a pas pu être confirmée.${motif ? ` Motif : ${motif}` : ""} Contactez ${mot("bureau_le")} si besoin.`,
+        };
+
+    notifierMembre(decl.membre_id, {
+      type: "systeme",
+      ...contenu,
+      url: "/",
+      organisationId: decl.organisation_id || params.organisation_id,
+    }).catch((e) => console.warn("[Paiements déclarés] notification membre :", e));
+  }
+
+  // Bucket privé : on génère un lien temporaire (5 minutes) à chaque
+  // ouverture, jamais une adresse permanente.
+  async function voirPreuve(d) {
+    const { data, error } = await supabase.storage
+      .from(BUCKET_PREUVES)
+      .createSignedUrl(d.preuve_chemin, 300);
+    if (error || !data?.signedUrl) {
+      setMessage({ type: "err", texte: "Impossible d'ouvrir la capture : " + (error?.message || "lien indisponible") });
+      return;
+    }
+    window.open(data.signedUrl, "_blank", "noopener");
   }
 
   async function ouvrirConfirmation(d) {
@@ -245,6 +300,19 @@ export default function DeclarationsPaiementPage() {
         </div>
       )}
 
+      {filtre === "en_attente" && !loading && (() => {
+        const anciennes = declarations.filter((d) => heuresDepuis(d.created_at) > DELAI_ALERTE_H).length;
+        return anciennes > 0 ? (
+          <div className="dp-alerte">
+            <AlertTriangle size={16} />
+            <span>
+              {anciennes} déclaration{anciennes > 1 ? "s" : ""} en attente depuis plus de {DELAI_ALERTE_H} h.
+              Les {mot("membres").toLowerCase()} concernés attendent votre confirmation.
+            </span>
+          </div>
+        ) : null;
+      })()}
+
       <nav className="dp-tabs">
         {FILTRES.map((f) => (
           <button
@@ -271,7 +339,14 @@ export default function DeclarationsPaiementPage() {
           {declarations.map((d) => (
             <li key={d.id} className="dp-ligne">
               <div className="dp-ligne-corps">
-                <div className="dp-ligne-titre">{d.membres?.nom || "—"}</div>
+                <div className="dp-ligne-titre">
+                  {d.membres?.nom || "—"}
+                  {filtre === "en_attente" && heuresDepuis(d.created_at) > DELAI_ALERTE_H && (
+                    <span className="dp-badge-retard">
+                      <Clock size={11} /> depuis {depuisQuand(d.created_at)}
+                    </span>
+                  )}
+                </div>
                 <div className="dp-ligne-date">
                   {new Date(d.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}
                   {" à "}
@@ -283,6 +358,13 @@ export default function DeclarationsPaiementPage() {
                   {d.reference && ` · Réf. ${d.reference}`}
                 </div>
                 {d.note && <div className="dp-ligne-note">{d.note}</div>}
+                {d.preuve_chemin ? (
+                  <button className="dp-btn-preuve" onClick={() => voirPreuve(d)}>
+                    <ImageIcon size={13} /> Voir la capture
+                  </button>
+                ) : filtre === "en_attente" && !d.reference ? (
+                  <div className="dp-ligne-sans-preuve">Ni référence ni capture : vérifiez sur le relevé avant de confirmer.</div>
+                ) : null}
                 {d.statut === "rejetee" && d.motif_rejet && (
                   <div className="dp-ligne-motif">Motif : {d.motif_rejet}</div>
                 )}
@@ -425,6 +507,25 @@ const CSS = `
 .dp-ligne-meta{ font-size:12.5px; color:${C.textSubtle}; margin-top:2px; }
 .dp-ligne-note{ font-size:13px; color:${C.textMuted}; margin-top:4px; }
 .dp-ligne-motif{ font-size:12.5px; color:${C.danger}; margin-top:4px; }
+
+.dp-alerte{
+  display:flex; align-items:flex-start; gap:9px;
+  background:#FFF7ED; border:1px solid #FED7AA; color:#9A3412;
+  border-radius:${R.md}px; padding:11px 15px; font-size:13px; line-height:1.5;
+}
+.dp-badge-retard{
+  display:inline-flex; align-items:center; gap:4px; margin-left:8px; vertical-align:middle;
+  background:#FFEDD5; color:#C2410C; border-radius:${R.pill}px;
+  padding:2px 8px; font-size:11.5px; font-weight:700;
+}
+.dp-btn-preuve{
+  display:inline-flex; align-items:center; gap:5px; margin-top:6px;
+  background:${PALETTE.blue50}; color:${C.primary}; border:none;
+  border-radius:${R.pill}px; padding:5px 11px; cursor:pointer;
+  font-family:inherit; font-size:12px; font-weight:600;
+}
+.dp-btn-preuve:hover{ background:${PALETTE.blue100}; }
+.dp-ligne-sans-preuve{ font-size:12px; color:#B45309; margin-top:5px; }
 
 .dp-actions{ display:flex; gap:6px; flex-shrink:0; }
 .dp-btn-confirmer{

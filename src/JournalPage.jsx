@@ -15,6 +15,9 @@ const LIBELLES = {
   adhesion_validee: "Adhésion validée",
   aide_demandee: "Demande d'aide sociale",
   profil_modifie: "Profil modifié",
+  moyen_paiement_ajoute: "Moyen de paiement ajouté",
+  moyen_paiement_modifie: "Moyen de paiement modifié",
+  moyen_paiement_supprime: "Moyen de paiement supprimé",
 };
 
 export default function JournalPage() {

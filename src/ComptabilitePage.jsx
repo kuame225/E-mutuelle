@@ -26,6 +26,8 @@ export default function ComptabilitePage() {
   // Table « exercices » absente (script SQL pas encore exécuté) : le livre
   // fonctionne comme avant, seules la clôture et le report sont masqués.
   const [exercicesDispo, setExercicesDispo] = useState(true);
+  // Clôturer / rouvrir : Président et Trésorier général (voir peut_cloturer)
+  const [droitCloture, setDroitCloture] = useState(false);
   const [annee, setAnnee] = useState(ANNEE_COURANTE);
   const [periode, setPeriode] = useState("toutes");
   const [filtre, setFiltre] = useState("tout");
@@ -43,7 +45,7 @@ export default function ComptabilitePage() {
   async function charger() {
     setLoading(true);
 
-    const [paieRes, aideRes, droitRes, baremeRes, tickRes, tirageRes, operRes, exoRes] = await Promise.all([
+    const [paieRes, aideRes, droitRes, baremeRes, tickRes, tirageRes, operRes, exoRes, droitClotureRes] = await Promise.all([
       // paiements n'a pas de organisation_id propre : on filtre via la
       // cotisation liée, avec !inner pour que le filtre s'applique bien
       // (sinon .eq() sur une relation imbriquée sans !inner est ignoré).
@@ -85,6 +87,7 @@ export default function ComptabilitePage() {
         .select("*")
         .eq("organisation_id", params.organisation_id)
         .order("annee", { ascending: true }),
+      supabase.rpc("peut_cloturer", { p_org: params.organisation_id }),
     ]);
 
     // Libellés officiels des prestations (article 19 et suivants)
@@ -193,6 +196,8 @@ export default function ComptabilitePage() {
 
     setOperations(toutes);
     setExercicesDispo(!exoRes.error);
+    // finitions.sql pas encore exécuté : la base tranchera au moment d'agir
+    setDroitCloture(droitClotureRes.error ? true : Boolean(droitClotureRes.data));
     setExercices((exoRes.data || []).map((e) => ({
       ...e,
       annee: Number(e.annee),
@@ -253,7 +258,7 @@ export default function ComptabilitePage() {
   const peutCloturer = exercicesDispo && estPassee && !exo && !avantPremiereCloture
     && (dernierCloture === null || anneeNum === dernierCloture + 1);
   const clotureBloquee = exercicesDispo && estPassee && !exo && !avantPremiereCloture && !peutCloturer;
-  const peutRouvrir = exercicesDispo && exo && exo.annee === dernierCloture;
+  const peutRouvrir = exercicesDispo && droitCloture && exo && exo.annee === dernierCloture;
 
   const parNature = {
     cotisations: entreesAnnee.filter((o) => o.nature === "cotisation").reduce((s, o) => s + o.montant, 0),
@@ -527,9 +532,13 @@ export default function ComptabilitePage() {
                 </span>
               </div>
               <div className="cp-exo-actions">
-                <button className="cp-btn" onClick={ouvrirCloture}>
-                  <Lock size={16} /> Clôturer {annee}
-                </button>
+                {droitCloture ? (
+                  <button className="cp-btn" onClick={ouvrirCloture}>
+                    <Lock size={16} /> Clôturer {annee}
+                  </button>
+                ) : (
+                  <span className="cp-exo-reserve">Réservé au Président et au Trésorier général</span>
+                )}
               </div>
             </div>
           )}
@@ -1302,6 +1311,7 @@ const CSS = `
 .cp-exo-texte strong{ font-size:14.5px; color:${C.text}; }
 .cp-exo-texte span{ font-size:13px; color:${C.textMuted}; line-height:1.5; }
 .cp-exo-actions{ display:flex; gap:${S.sm}px; flex-wrap:wrap; }
+.cp-exo-reserve{ font-size:12.5px; font-weight:600; color:${C.textMuted}; }
 .cp-exo-clos{ background:${PALETTE.blue50}; border-color:${PALETTE.blue100}; color:${C.primary}; }
 .cp-exo-a-clore{ background:${C.warningSoft}; border-color:${C.warning}44; color:${C.warning}; }
 .cp-exo-alerte{ background:${C.dangerSoft}; border-color:${C.danger}33; color:${C.danger}; }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Plus, RefreshCw, Loader2, Search, ChevronDown, ChevronUp,
-  CheckCircle2, Clock, AlertTriangle, Wallet, TrendingUp, Sparkles,
+  CheckCircle2, Clock, AlertTriangle, Wallet, TrendingUp, Sparkles, CalendarPlus,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
@@ -9,6 +9,7 @@ import { useVocabulaire } from "./useVocabulaire";
 import { de } from "./vocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import PaiementModal from "./PaiementModal";
+import EncaissementAvanceModal from "./EncaissementAvanceModal";
 import { diffuserCommunique } from "./notifier";
 
 const STATUT = {
@@ -40,6 +41,7 @@ export default function CotisationsPage() {
   const [exceptionnelleOuverte, setExceptionnelleOuverte] = useState(false);
   const [annulerCible, setAnnulerCible] = useState(null); // { periode, motif, nb }
   const [annulationEnCours, setAnnulationEnCours] = useState(false);
+  const [avanceOuverte, setAvanceOuverte] = useState(false);
 
   async function charger() {
     setLoading(true);
@@ -47,7 +49,7 @@ export default function CotisationsPage() {
       supabase.from("cotisations").select("*")
         .eq("organisation_id", params.organisation_id)
         .order("periode", { ascending: false }),
-      supabase.from("membres").select("id, nom, poste, photo_url")
+      supabase.from("membres").select("id, nom, poste, photo_url, actif, sortie_le")
         .eq("organisation_id", params.organisation_id),
     ]);
     const map = {};
@@ -229,6 +231,11 @@ export default function CotisationsPage() {
           {/* Sans cotisation périodique (montant à 0), il n'y a pas de mois
               à générer : seules les collectes exceptionnelles s'appliquent. */}
           {Number(params.montant_cotisation ?? 0) > 0 && (
+            <button className="ct-btn-sec" onClick={() => setAvanceOuverte(true)}>
+              <CalendarPlus size={16} /> Encaisser d'avance
+            </button>
+          )}
+          {Number(params.montant_cotisation ?? 0) > 0 && (
             <button className="ct-btn" onClick={genererMois} disabled={generating}>
               {generating
                 ? <><Loader2 size={16} className="ct-spin" /> Génération…</>
@@ -396,6 +403,17 @@ export default function CotisationsPage() {
           membre={selected.membre}
           onClose={() => { setSelected(null); charger(); }}
           onSuccess={() => {}}
+        />
+      )}
+
+      {avanceOuverte && (
+        <EncaissementAvanceModal
+          membres={membres}
+          cotisations={cotisations}
+          montantMensuel={Number(params.montant_cotisation) || 0}
+          organisationId={params.organisation_id}
+          onClose={() => setAvanceOuverte(false)}
+          onDone={charger}
         />
       )}
 

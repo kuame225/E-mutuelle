@@ -43,6 +43,38 @@ const FILTRES = [
   { id: "depense",  label: "Dépenses" },
 ];
 
+// Les justificatifs sont dans un dossier PRIVÉ : on ne garde que leur
+// chemin, et on ne les ouvre que par un lien temporaire (5 minutes),
+// accordé au seul Bureau de l'organisation. Les anciennes opérations
+// gardent une adresse publique complète : on en extrait le chemin.
+const BUCKET_JUSTIFICATIFS = "justificatifs-operations";
+
+function cheminJustificatif(valeur) {
+  if (!valeur) return null;
+  if (!/^https?:\/\//i.test(valeur)) return valeur;
+  const repere = `/${BUCKET_JUSTIFICATIFS}/`;
+  const i = valeur.indexOf(repere);
+  return i === -1 ? null : decodeURIComponent(valeur.slice(i + repere.length).split("?")[0]);
+}
+
+async function ouvrirJustificatif(valeur, signalerErreur) {
+  const chemin = cheminJustificatif(valeur);
+  if (!chemin) { signalerErreur("Justificatif introuvable."); return; }
+  // Fenêtre ouverte tout de suite (sinon le navigateur la bloque),
+  // puis dirigée vers le lien temporaire une fois obtenu.
+  const fenetre = window.open("", "_blank");
+  const { data, error } = await supabase.storage
+    .from(BUCKET_JUSTIFICATIFS)
+    .createSignedUrl(chemin, 300);
+  if (error || !data?.signedUrl) {
+    if (fenetre) fenetre.close();
+    signalerErreur("Ouverture impossible : " + (error?.message || "lien indisponible"));
+    return;
+  }
+  if (fenetre) fenetre.location.href = data.signedUrl;
+  else window.location.href = data.signedUrl;
+}
+
 const VIDE = {
   sens: "recette",
   categorie: "don",
@@ -140,7 +172,7 @@ export default function OperationsDiversesPage() {
     const chemin = `${params.organisation_id}/${Date.now()}.${ext}`;
 
     const { error: upErr } = await supabase.storage
-      .from("justificatifs-operations")
+      .from(BUCKET_JUSTIFICATIFS)
       .upload(chemin, fichier, { contentType: fichier.type });
 
     if (upErr) {
@@ -149,10 +181,9 @@ export default function OperationsDiversesPage() {
       return;
     }
 
-    const { data } = supabase.storage.from("justificatifs-operations").getPublicUrl(chemin);
-
     setUploadEnCours(false);
-    setForm((f) => ({ ...f, piece_jointe: data.publicUrl }));
+    // Le chemin seulement : jamais une adresse publique
+    setForm((f) => ({ ...f, piece_jointe: chemin }));
   }
 
   async function enregistrer() {
@@ -350,15 +381,16 @@ export default function OperationsDiversesPage() {
                   </div>
                   {o.note && <div className="od-op-note">{o.note}</div>}
                   {o.piece_jointe && (
-                    <a
-                      href={o.piece_jointe}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
                       className="od-op-piece"
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        ouvrirJustificatif(o.piece_jointe, (t) => setMessage({ type: "err", texte: t }));
+                      }}
                     >
                       <Paperclip size={12} /> Justificatif
-                    </a>
+                    </button>
                   )}
                 </div>
 
@@ -532,16 +564,23 @@ export default function OperationsDiversesPage() {
                 Pièce justificative <span className="od-opt">— facultative</span>
               </label>
               {form.piece_jointe ? (
-                <a href={form.piece_jointe} target="_blank" rel="noreferrer" className="od-piece-lien">
-                  <Paperclip size={14} /> Justificatif joint — voir
+                <div className="od-piece-lien">
+                  <button
+                    type="button"
+                    className="od-piece-voir"
+                    onClick={() => ouvrirJustificatif(form.piece_jointe, (t) => setMessage({ type: "err", texte: t }))}
+                  >
+                    <Paperclip size={14} /> Justificatif joint — voir
+                  </button>
                   <button
                     type="button"
                     className="od-piece-retirer"
-                    onClick={(e) => { e.preventDefault(); setForm((f) => ({ ...f, piece_jointe: null })); }}
+                    onClick={() => setForm((f) => ({ ...f, piece_jointe: null }))}
+                    aria-label="Retirer le justificatif"
                   >
                     <X size={13} />
                   </button>
-                </a>
+                </div>
               ) : (
                 <label className="od-piece-btn">
                   {uploadEnCours ? <Loader2 size={15} className="od-spin" /> : <Upload size={15} />}
@@ -730,6 +769,11 @@ const CSS = `
 .od-op-piece{
   display:inline-flex; align-items:center; gap:5px; margin-top:5px;
   font-size:12px; font-weight:600; color:${C.primary}; text-decoration:none;
+  background:none; border:none; padding:0; cursor:pointer; font-family:inherit;
+}
+.od-piece-voir{
+  display:flex; align-items:center; gap:8px; background:none; border:none; padding:0;
+  cursor:pointer; font-family:inherit; font-size:13.5px; font-weight:600; color:${C.primary};
 }
 .od-op-piece:hover{ text-decoration:underline; }
 .od-op-montant{

@@ -17,9 +17,9 @@ export default function RapportsPage() {
   const [genere, setGenere] = useState(null);
   const [erreur, setErreur] = useState("");
   const [onglet, setOnglet] = useState("mensuel");
+  // Exercices clôturés : la clôture elle-même se fait dans Comptabilité
+  // (report de solde, bilan PDF, verrous). Ici, on ne fait que l'afficher.
   const [exercicesClotures, setExercicesClotures] = useState([]);
-  const [confirmationCloture, setConfirmationCloture] = useState(null); // année
-  const [clotureEnCours, setClotureEnCours] = useState(false);
 
   // Les rapports existants sont entièrement bâtis sur les cotisations
   // (taux de recouvrement, périodes de cotisation). Une organisation
@@ -30,22 +30,10 @@ export default function RapportsPage() {
 
   async function chargerExercicesClotures() {
     const { data } = await supabase
-      .from("exercices_clotures")
+      .from("exercices")
       .select("annee")
       .eq("organisation_id", params.organisation_id);
-    setExercicesClotures((data || []).map((e) => e.annee));
-  }
-
-  async function cloturerExercice(annee) {
-    setClotureEnCours(true);
-    const { error } = await supabase.rpc("cloturer_exercice", {
-      p_organisation_id: params.organisation_id,
-      p_annee: Number(annee),
-    });
-    setClotureEnCours(false);
-    if (error) { setErreur(error.message); return; }
-    setConfirmationCloture(null);
-    chargerExercicesClotures();
+    setExercicesClotures((data || []).map((e) => Number(e.annee)));
   }
 
   useEffect(() => {
@@ -415,6 +403,23 @@ export default function RapportsPage() {
       const totalRecettes = totalCotisations + totalExceptionnelles + totalRecettesDiverses;
       const solde = totalRecettes - totalDepenses - totalAidesVersees;
 
+      // Les chiffres financiers viennent du livre de comptes (bilan_exercice) :
+      // les mêmes que la page Comptabilité et que le bilan de clôture.
+      // L'ancien calcul ne sert plus que de repli si la fonction manque.
+      const { data: bilanRpc } = await supabase.rpc("bilan_exercice", {
+        p_org: params.organisation_id, p_annee: Number(annee),
+      });
+      const clos = bilanRpc?.cloture || null;
+      const bilan = bilanRpc ? {
+        ouverture: Number(clos?.solde_ouverture ?? bilanRpc.solde_ouverture),
+        entrees: clos?.detail?.entrees || bilanRpc.entrees || {},
+        sorties: clos?.detail?.sorties || bilanRpc.sorties || {},
+        totalEntrees: Number(clos?.total_entrees ?? bilanRpc.total_entrees),
+        totalSorties: Number(clos?.total_sorties ?? bilanRpc.total_sorties),
+        soldeFinal: Number(clos?.solde_cloture ?? bilanRpc.solde_cloture),
+      } : null;
+      const anneeEnCours = String(annee) === String(new Date().getFullYear());
+
       const nombreAssemblees = (assembleesRes.data || []).length;
 
       const doc = enTete(params, "RAPPORT ANNUEL", annee);
@@ -428,16 +433,34 @@ export default function RapportsPage() {
       ]);
 
       y += 6;
-      y = sectionAnnuelle(doc, "FINANCES", y, [
-        ["Cotisations encaissees", montant(totalCotisations) + " F"],
-        ...(totalExceptionnelles > 0
-          ? [["Cotisations exceptionnelles", montant(totalExceptionnelles) + " F"]]
-          : []),
-        ["Autres recettes", montant(totalRecettesDiverses) + " F"],
-        ["Total des recettes", montant(totalRecettes) + " F"],
-        ["Total des depenses", montant(totalDepenses) + " F"],
-        ["Aides sociales versees", montant(totalAidesVersees) + " F"],
-      ]);
+      if (bilan) {
+        const e = bilan.entrees, so = bilan.sorties;
+        y = sectionAnnuelle(doc, "FINANCES (livre de comptes)", y, [
+          [`Solde d'ouverture (report de ${Number(annee) - 1})`, montant(bilan.ouverture) + " F"],
+          ["Cotisations encaissees", montant(e.cotisations) + " F"],
+          ...(Number(e.droits) > 0 ? [["Droits d'adhesion", montant(e.droits) + " F"]] : []),
+          ...(Number(e.tombola) > 0 ? [["Tickets de tombola", montant(e.tombola) + " F"]] : []),
+          ...(Number(e.diverses) > 0 ? [["Dons et recettes diverses", montant(e.diverses) + " F"]] : []),
+          ["Total des entrees", "+ " + montant(bilan.totalEntrees) + " F"],
+          ["Aides sociales versees", montant(so.aides) + " F"],
+          ...(Number(so.lots) > 0 ? [["Lots de tombola en especes", montant(so.lots) + " F"]] : []),
+          ["Depenses de fonctionnement", montant(so.depenses) + " F"],
+          ["Total des sorties", "- " + montant(bilan.totalSorties) + " F"],
+        ]);
+      } else {
+        y = sectionAnnuelle(doc, "FINANCES", y, [
+          ["Cotisations encaissees", montant(totalCotisations) + " F"],
+          ...(totalExceptionnelles > 0
+            ? [["Cotisations exceptionnelles", montant(totalExceptionnelles) + " F"]]
+            : []),
+          ["Autres recettes", montant(totalRecettesDiverses) + " F"],
+          ["Total des recettes", montant(totalRecettes) + " F"],
+          ["Total des depenses", montant(totalDepenses) + " F"],
+          ["Aides sociales versees", montant(totalAidesVersees) + " F"],
+        ]);
+      }
+
+      if (y > 240) { piedDePage(doc, params); doc.addPage(); y = 25; }
 
       y += 4;
       doc.setFillColor(13, 71, 161);
@@ -445,11 +468,18 @@ export default function RapportsPage() {
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(11);
       doc.setFont("helvetica", "normal");
-      doc.text("Solde de l'exercice", 20, y + 9);
+      doc.text(
+        !bilan ? "Solde de l'exercice"
+          : bilan && exercicesClotures.includes(Number(annee)) ? `Solde de cloture au 31/12/${annee}`
+          : anneeEnCours ? "Solde de la caisse a ce jour"
+          : `Solde au 31/12/${annee} (exercice non cloture)`,
+        20, y + 9);
       doc.setFontSize(16);
       doc.setFont("helvetica", "bold");
-      doc.text(montant(solde) + " F", 20, y + 18);
+      doc.text(montant(bilan ? bilan.soldeFinal : solde) + " F", 20, y + 18);
       y += 32;
+
+      if (y > 255) { piedDePage(doc, params); doc.addPage(); y = 25; }
 
       y = sectionAnnuelle(doc, "VIE ASSOCIATIVE", y, [
         ["Assemblees generales tenues dans l'annee", String(nombreAssemblees)],
@@ -605,13 +635,13 @@ export default function RapportsPage() {
                       <span className="rp-cloture-badge">
                         <Lock size={13} /> Exercice clôturé
                       </span>
+                    ) : Number(p.periode) < new Date().getFullYear() ? (
+                      <span className="rp-cloture-info">
+                        Non clôturé — la clôture se fait dans Comptabilité,
+                        exercice {p.periode}.
+                      </span>
                     ) : (
-                      <button
-                        className="rp-cloture-btn"
-                        onClick={() => setConfirmationCloture(p.periode)}
-                      >
-                        <Lock size={13} /> Clôturer cet exercice
-                      </button>
+                      <span className="rp-cloture-info">Exercice en cours.</span>
                     )}
                   </div>
                 )}
@@ -621,35 +651,6 @@ export default function RapportsPage() {
         </ul>
       )}
 
-      {confirmationCloture && (
-        <div className="rp-overlay" onClick={() => setConfirmationCloture(null)}>
-          <div className="rp-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="rp-modal-titre">Clôturer l'exercice {confirmationCloture} ?</h3>
-            <p className="rp-modal-texte">
-              Une fois clôturé, plus aucun paiement ni aucune opération diverse datée de{" "}
-              {confirmationCloture} ne pourra être modifié ou supprimé — par personne, y compris
-              un administrateur technique. Cette action est définitive.
-            </p>
-            {erreur && <div className="rp-erreur"><AlertCircle size={15} /> {erreur}</div>}
-            <div className="rp-modal-actions">
-              <button
-                className="rp-mbtn rp-mbtn-ghost"
-                onClick={() => setConfirmationCloture(null)}
-                disabled={clotureEnCours}
-              >
-                Annuler
-              </button>
-              <button
-                className="rp-mbtn rp-mbtn-primary"
-                onClick={() => cloturerExercice(confirmationCloture)}
-                disabled={clotureEnCours}
-              >
-                {clotureEnCours ? "Clôture…" : "Clôturer définitivement"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -953,6 +954,7 @@ const CSS = `
   background:${PALETTE.grey200}; color:${C.textMuted};
   border-radius:${R.pill}px; padding:6px 13px; font-size:12.5px; font-weight:600;
 }
+.rp-cloture-info{ font-size:12.5px; color:${C.textSubtle}; line-height:1.5; }
 .rp-cloture-btn{
   display:flex; align-items:center; gap:6px;
   background:none; border:1.5px solid ${C.danger}; color:${C.danger};

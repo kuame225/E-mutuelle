@@ -4,6 +4,11 @@ import App from "./App";
 import BandeauMiseAJour from "./BandeauMiseAJour";
 import { registerSW } from "virtual:pwa-register";
 import { annoncerMiseAJourDisponible, fonctionMiseAJour } from "./pwaUpdate";
+import { installerSurveillance, FiletErreurs } from "./Surveillance";
+
+// Les plantages vus par les utilisateurs remontent vers Supabase et
+// s'affichent dans les alertes de la console exploitant (surveillance.jsx).
+installerSurveillance();
 
 // Un rechargement silencieux et automatique surprenait en pleine
 // utilisation — l'écran se rafraîchissait sans prévenir, parfois au
@@ -40,7 +45,9 @@ if (NOM_PLATEFORME) document.title = NOM_PLATEFORME;
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <App />
+    <FiletErreurs>
+      <App />
+    </FiletErreurs>
   </React.StrictMode>
 );
 

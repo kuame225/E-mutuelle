@@ -83,6 +83,18 @@ const PAGES_MEMBRE_MODULES = {
   partenariats: "module_partenariats",
 };
 
+// Lien « Mot de passe oublié » : Supabase ouvre une session dès l'arrivée
+// sur le site, ce qui menait tout droit à l'espace membre sans laisser
+// choisir de nouveau mot de passe. On repère le lien ici, au chargement du
+// module, avant que le client Supabase n'efface l'adresse (#…type=recovery),
+// et on le retient pour l'onglet, au cas où la page serait rechargée.
+const CLE_RECUPERATION = "babamoo_recuperation_mdp";
+try {
+  if (/type=recovery/.test(window.location.hash + window.location.search)) {
+    sessionStorage.setItem(CLE_RECUPERATION, "1");
+  }
+} catch { /* navigation privée stricte : l'événement ci-dessous suffit */ }
+
 function Shell() {
   const { session, isAdmin, isExploitant, signOut, loading } = useAuth();
   const { params, loading: parametrageEnCours } = useParametrage();
@@ -101,6 +113,30 @@ function Shell() {
   // inactive | en_cours | faite — rattachement des fiches après une
   // connexion Google (voir lier_fiches_par_email en base).
   const [liaisonGoogle, setLiaisonGoogle] = useState("inactive");
+  const [recuperationMdp, setRecuperationMdp] = useState(() => {
+    try { return sessionStorage.getItem(CLE_RECUPERATION) === "1"; } catch { return false; }
+  });
+
+  // Filet de sécurité : Supabase signale aussi le lien par un événement.
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((evenement) => {
+      if (evenement === "PASSWORD_RECOVERY") {
+        try { sessionStorage.setItem(CLE_RECUPERATION, "1"); } catch { /* rien */ }
+        setRecuperationMdp(true);
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  // Lien expiré ou invalide : aucune session ne s'ouvre. On oublie alors
+  // la demande, pour qu'une connexion normale plus tard dans cet onglet
+  // ne propose pas de changer de mot de passe.
+  useEffect(() => {
+    if (!loading && !session && recuperationMdp) {
+      try { sessionStorage.removeItem(CLE_RECUPERATION); } catch { /* rien */ }
+      setRecuperationMdp(false);
+    }
+  }, [loading, session, recuperationMdp]);
 
   const userId = session?.user?.id ?? null;
 
@@ -297,6 +333,21 @@ function Shell() {
       <div style={ecranAttente}>
         Chargement…
       </div>
+    );
+  }
+
+  // ---------- Arrivée par le lien « Mot de passe oublié » ----------
+  // Avant tout le reste : la personne doit d'abord choisir son nouveau
+  // mot de passe, sans passer par l'espace membre ni par le code PIN.
+  if (session && recuperationMdp) {
+    return (
+      <NouveauMotDePasse
+        email={session.user?.email}
+        onTermine={() => {
+          try { sessionStorage.removeItem(CLE_RECUPERATION); } catch { /* rien */ }
+          setRecuperationMdp(false);
+        }}
+      />
     );
   }
 
@@ -844,6 +895,83 @@ function BandeauBascule({ onRetour }) {
 }
 
 /* ---------------- Barre supérieure ---------------- */
+
+/* ---------------- Nouveau mot de passe ---------------- */
+
+function NouveauMotDePasse({ email, onTermine }) {
+  const [mdp, setMdp] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const [fait, setFait] = useState(false);
+
+  async function enregistrer(e) {
+    e.preventDefault();
+    if (mdp.length < 8) { setErreur("Le mot de passe doit contenir au moins 8 caractères."); return; }
+    if (mdp !== confirmation) { setErreur("Les deux mots de passe ne correspondent pas."); return; }
+    setEnvoi(true); setErreur("");
+    const { error } = await supabase.auth.updateUser({ password: mdp });
+    setEnvoi(false);
+    if (error) {
+      const m = error.message || "";
+      setErreur(
+        /different from the old|same as/i.test(m) ? "Choisissez un mot de passe différent de l'ancien."
+        : /weak|at least/i.test(m) ? "Ce mot de passe est trop simple. Mélangez lettres et chiffres."
+        : /session|expired|jwt/i.test(m) ? "Le lien a expiré. Refaites « Mot de passe oublié » depuis l'écran de connexion."
+        : "Le mot de passe n'a pas pu être changé : " + m
+      );
+      return;
+    }
+    setFait(true);
+    setTimeout(onTermine, 1500);
+  }
+
+  const champ = {
+    width: "100%", boxSizing: "border-box", padding: "13px 14px", marginTop: 6,
+    border: `1.5px solid ${C.border}`, borderRadius: 10, fontFamily: "inherit",
+    fontSize: 15, background: C.surface, color: C.text, outline: "none",
+  };
+  const etiquette = { display: "block", fontSize: 13, fontWeight: 600, color: C.textMuted, marginTop: 14 };
+
+  return (
+    <div style={ecranAttenteOrg}>
+      {fait ? <CheckCircle2 size={34} color={C.success} /> : <ShieldCheck size={34} color={C.primary} />}
+      <h1 style={{ fontSize: 19, fontWeight: 700, margin: "14px 0 8px" }}>
+        {fait ? "Mot de passe modifié ✓" : "Choisissez un nouveau mot de passe"}
+      </h1>
+
+      {!fait && (
+        <>
+          <p style={{ fontSize: 14, color: C.textMuted, maxWidth: "36ch", lineHeight: 1.6, margin: 0 }}>
+            Pour le compte <strong style={{ color: C.text }}>{email}</strong>.
+          </p>
+          <form onSubmit={enregistrer} style={{ width: "100%", maxWidth: 340, textAlign: "left", marginTop: 6 }}>
+            <label style={etiquette}>Nouveau mot de passe</label>
+            <input type="password" autoComplete="new-password" value={mdp}
+              onChange={(e) => setMdp(e.target.value)} placeholder="8 caractères au moins" style={champ} />
+            <label style={etiquette}>Confirmer</label>
+            <input type="password" autoComplete="new-password" value={confirmation}
+              onChange={(e) => setConfirmation(e.target.value)} placeholder="••••••••" style={champ} />
+            {erreur && (
+              <p style={{ margin: "12px 0 0", color: C.danger, fontSize: 13.5, lineHeight: 1.5 }}>{erreur}</p>
+            )}
+            <button type="submit" disabled={envoi} style={{
+              width: "100%", marginTop: 18, padding: "13px 16px", border: "none", borderRadius: 10,
+              background: C.primary, color: "#fff", fontFamily: "inherit", fontSize: 15,
+              fontWeight: 600, cursor: "pointer", opacity: envoi ? 0.65 : 1,
+            }}>
+              {envoi ? "Enregistrement…" : "Enregistrer le mot de passe"}
+            </button>
+          </form>
+        </>
+      )}
+
+      {fait && (
+        <p style={{ fontSize: 14, color: C.textMuted, margin: 0 }}>Votre espace s'ouvre…</p>
+      )}
+    </div>
+  );
+}
 
 /* ---------------- Compte sans espace ---------------- */
 

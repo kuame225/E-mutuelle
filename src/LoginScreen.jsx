@@ -365,6 +365,8 @@ function traduireErreur(message = "") {
   if (message.includes("Token has expired")) return "Ce code a expiré. Demandez-en un nouveau.";
   if (message.includes("Invalid token")) return "Code incorrect. Vérifiez et réessayez.";
   if (message.includes("rate limit")) return "Trop de tentatives. Réessayez dans quelques minutes.";
+  if (/error sending/i.test(message))
+    return "L'envoi de l'e-mail a échoué. Réessayez plus tard ou contactez le Bureau.";
   if (message.includes("Email not confirmed")) return "Adresse e-mail non confirmée.";
   if (message.includes("Signups not allowed") || message.includes("User not found"))
     return "Aucun compte n'est associé à cette adresse. Rapprochez-vous du Bureau.";

@@ -134,6 +134,21 @@ export default function DeclarationsPaiementPage() {
   }
 
   async function ouvrirConfirmation(d) {
+    // Paiement anticipé : toujours le récapitulatif groupé, même sans
+    // impayé (le membre peut être à jour et ne payer que des mois à venir).
+    // Les échéances futures sont créées à la confirmation, par le serveur.
+    if (d.jusqua_periode) {
+      setEnCours(true);
+      const ids = d.cotisation_ids || [];
+      const { data: cots, error } = ids.length
+        ? await supabase.from("cotisations").select("id, periode, montant_du, montant_paye").in("id", ids)
+        : { data: [], error: null };
+      setEnCours(false);
+      if (error) { setMessage({ type: "err", texte: error.message }); return; }
+      setConfirmationGroupee({ declaration: d, cotisations: cots || [] });
+      return;
+    }
+
      if (d.cotisation_ids?.length) {
       // Déclaration groupée — jamais via PaiementModal (bâti pour une
       // seule cotisation). On récupère juste de quoi montrer un
@@ -253,12 +268,22 @@ export default function DeclarationsPaiementPage() {
     const { declaration } = confirmationGroupee;
     setEnCours(true);
 
-    const { error } = await supabase.rpc("enregistrer_paiement_groupe", {
-      p_cotisation_ids: declaration.cotisation_ids,
-      p_montant_total: declaration.montant,
-      p_mode: declaration.moyens_paiement?.type || "autre",
-      p_reference: declaration.reference,
-    });
+    const mode = declaration.moyens_paiement?.type || "autre";
+    const { data: resultat, error } = declaration.jusqua_periode
+      ? await supabase.rpc("enregistrer_paiement_anticipe", {
+          p_membre_id: declaration.membre_id,
+          p_cotisation_ids: declaration.cotisation_ids || [],
+          p_jusqua: declaration.jusqua_periode,
+          p_montant_total: declaration.montant,
+          p_mode: mode,
+          p_reference: declaration.reference,
+        })
+      : await supabase.rpc("enregistrer_paiement_groupe", {
+          p_cotisation_ids: declaration.cotisation_ids,
+          p_montant_total: declaration.montant,
+          p_mode: mode,
+          p_reference: declaration.reference,
+        });
 
     if (error) {
       setEnCours(false);
@@ -271,7 +296,22 @@ export default function DeclarationsPaiementPage() {
     setConfirmationGroupee(null);
 
     if (majErr) { setMessage({ type: "err", texte: majErr.message }); return; }
-    notifier("Paiement enregistré et déclaration confirmée.");
+
+    // Le montant déclaré dépassait ce qui pouvait être affecté : on le dit
+    // au Bureau au lieu de laisser une somme encaissée sans affectation.
+    const surplus = Number(resultat?.reste_non_reparti || 0);
+    if (surplus > 0) {
+      setMessage({
+        type: "err",
+        texte: `Paiement enregistré, mais ${montant(surplus)} FCFA n'ont pu être affectés à aucune échéance. `
+          + "Remboursez le membre ou enregistrez cette somme dans « Opérations diverses ».",
+      });
+    } else {
+      const crees = Number(resultat?.echeances_creees || 0);
+      notifier(crees > 0
+        ? `Paiement enregistré, dont ${crees} mois d'avance. Déclaration confirmée.`
+        : "Paiement enregistré et déclaration confirmée.");
+    }
     charger();
   }
 
@@ -354,6 +394,7 @@ export default function DeclarationsPaiementPage() {
                 </div>
                 <div className="dp-ligne-meta">
                   {d.cotisation_ids?.length > 1 && `${d.cotisation_ids.length} échéances · `}
+                  {d.jusqua_periode && `Avance jusqu'à ${formatPeriode(d.jusqua_periode)} · `}
                   {TYPES_LABEL[d.moyens_paiement?.type] || d.moyens_paiement?.libelle || "Moyen non précisé"}
                   {d.reference && ` · Réf. ${d.reference}`}
                 </div>
@@ -402,7 +443,9 @@ export default function DeclarationsPaiementPage() {
       {confirmationGroupee && (
         <div className="dp-overlay" onClick={() => setConfirmationGroupee(null)}>
           <div className="dp-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="dp-modal-titre">Confirmer ce paiement groupé ?</h3>
+            <h3 className="dp-modal-titre">
+              {confirmationGroupee.declaration.jusqua_periode ? "Confirmer ce paiement anticipé ?" : "Confirmer ce paiement groupé ?"}
+            </h3>
             <ul style={{ margin: "0 0 16px", padding: 0, listStyle: "none" }}>
               {confirmationGroupee.cotisations.map((c) => (
                 <li
@@ -418,6 +461,15 @@ export default function DeclarationsPaiementPage() {
                 </li>
               ))}
             </ul>
+            {confirmationGroupee.declaration.jusqua_periode && (
+              <p style={{
+                fontSize: 13.5, margin: "0 0 14px", padding: "10px 12px", borderRadius: 10,
+                background: PALETTE.blue50, color: C.primary, lineHeight: 1.5,
+              }}>
+                Plus les mois à venir jusqu'à <strong>{formatPeriode(confirmationGroupee.declaration.jusqua_periode)}</strong>.
+                Les échéances manquantes seront créées et réglées à la confirmation.
+              </p>
+            )}
             <p style={{ fontSize: 14, margin: "0 0 16px" }}>
               Montant déclaré : <strong>{montant(confirmationGroupee.declaration.montant)} FCFA</strong>
             </p>

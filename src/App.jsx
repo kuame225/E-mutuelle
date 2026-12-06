@@ -920,7 +920,7 @@ function MembreCotisations({ membre }) {
        const [cotRes, moyRes, declRes, waveRes, regRes] = await Promise.all([
         supabase.from("cotisations").select("*").eq("membre_id", membre.id).order("periode", { ascending: false }),
         supabase.from("moyens_paiement").select("*").eq("organisation_id", membre.organisation_id).eq("actif", true).order("ordre"),
-        supabase.from("declarations_paiement").select("cotisation_id, cotisation_ids, statut").eq("membre_id", membre.id).eq("statut", "en_attente"),
+        supabase.from("declarations_paiement").select("cotisation_id, cotisation_ids, jusqua_periode, statut").eq("membre_id", membre.id).eq("statut", "en_attente"),
         supabase.from("integrations_paiement").select("actif").eq("organisation_id", membre.organisation_id).eq("fournisseur", "wave").maybeSingle(),
         supabase.rpc("calculer_regularite_membre", { p_membre_id: membre.id }),
       ]);
@@ -1188,6 +1188,35 @@ function MembreCotisations({ membre }) {
               J'ai payé
             </button>
           )}
+        </div>
+      )}
+
+      {/* ---- Paiement d'avance : membre à jour, mois restants dans l'année ---- */}
+      {moyens.length > 0 && cotisationsImpayees.length === 0
+        && Number(params.montant_cotisation || 0) > 0
+        && !declarations.some((d) => d.jusqua_periode)
+        && moisJusquaDecembre().some((p) => !periodiques.some((c) => c.periode === p)) && (
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap",
+          background: "#fff", border: `1px solid ${C.border}`, borderRadius: R.lg,
+          padding: "14px 16px", marginBottom: 16, fontFamily: POLICE_MEMBRE,
+        }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Vous êtes à jour 👏</div>
+            <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 2 }}>
+              Vous pouvez régler d'avance les mois suivants, jusqu'à décembre.
+            </div>
+          </div>
+          <button
+            onClick={() => setDeclarationOuverte([])}
+            style={{
+              background: PALETTE.blue50, border: `1.5px solid ${C.primary}`, color: C.primary,
+              borderRadius: 10, padding: "10px 16px", cursor: "pointer",
+              fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
+            }}
+          >
+            Payer d'avance
+          </button>
         </div>
       )}
 
@@ -1459,6 +1488,8 @@ function MembreCotisations({ membre }) {
           cotisations={Array.isArray(declarationOuverte) ? declarationOuverte : null}
           membre={membre}
           moyens={moyens}
+          periodesExistantes={periodiques.map((c) => c.periode)}
+          avanceSeule={Array.isArray(declarationOuverte) && declarationOuverte.length === 0}
           onClose={() => setDeclarationOuverte(null)}
           onDone={() => { setDeclarationOuverte(null); charger(); }}
         />
@@ -2648,12 +2679,39 @@ function MoyensPaiementApercu({ moyens }) {
 // seule déclaration avec cotisation_ids renseigné et cotisation_id
 // laissé vide, plutôt que plusieurs déclarations distinctes à
 // confirmer une par une côté Bureau.
-function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onClose, onDone }) {
+// Mois "AAAA-MM" du mois en cours, et liste des mois restants jusqu'à décembre.
+function moisCourantCle() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function moisJusquaDecembre() {
+  const d = new Date();
+  const res = [];
+  for (let m = d.getMonth() + 1; m <= 12; m++) res.push(`${d.getFullYear()}-${String(m).padStart(2, "0")}`);
+  return res;
+}
+
+function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, periodesExistantes = [], avanceSeule = false, onClose, onDone }) {
+  const { params } = useParametrage();
   const liste = cotisations || (cotisation ? [cotisation] : []);
   const groupe = liste.length > 1;
-  const restant = liste.reduce((s, c) => s + ((c.montant_du || 0) - (c.montant_paye || 0)), 0);
+  const restantImpayes = liste.reduce((s, c) => s + ((c.montant_du || 0) - (c.montant_paye || 0)), 0);
+
+  // Paiement anticipé : uniquement des cotisations périodiques, jusqu'à
+  // décembre de l'année en cours. Les mois proposés sont ceux qui n'ont
+  // pas encore d'échéance ; le serveur crée exactement les mêmes.
+  const montantMensuel = Number(params.montant_cotisation || 0);
+  const avancePossible = montantMensuel > 0 && liste.every((c) => c.type !== "exceptionnelle");
+  const moisDisponibles = moisJusquaDecembre().filter((p) => !periodesExistantes.includes(p));
+  const [avance, setAvance] = useState(avanceSeule);
+  const [jusqua, setJusqua] = useState(moisDisponibles[0] || "");
+  const moisAvance = avance && jusqua ? moisDisponibles.filter((p) => p <= jusqua) : [];
+  const totalAvance = moisAvance.length * montantMensuel;
+  const restant = restantImpayes + totalAvance;
+
   const [moyenId, setMoyenId] = useState(moyens[0]?.id || "");
   const [montantSaisi, setMontantSaisi] = useState(String(restant));
+  useEffect(() => { setMontantSaisi(String(restant)); }, [restant]);
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
   const [preuve, setPreuve] = useState(null);
@@ -2680,6 +2738,7 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
   async function envoyer() {
     const m = parseInt(montantSaisi, 10);
     if (!m || m <= 0) { setErreur("Indiquez le montant payé."); return; }
+    if (avance && !moisAvance.length) { setErreur("Choisissez jusqu'à quel mois vous payez d'avance."); return; }
 
     setEnCours(true);
     setErreur("");
@@ -2704,8 +2763,11 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
     const { error } = await supabase.from("declarations_paiement").insert({
       organisation_id: membre.organisation_id,
       membre_id: membre.id,
-      cotisation_id: groupe ? null : liste[0].id,
-      cotisation_ids: groupe ? liste.map((c) => c.id) : null,
+      // Un paiement anticipé passe toujours par la forme « groupée » :
+      // le Bureau le confirme avec enregistrer_paiement_anticipe().
+      cotisation_id: (groupe || avance) ? null : liste[0].id,
+      cotisation_ids: (groupe || avance) ? liste.map((c) => c.id) : null,
+      jusqua_periode: avance ? jusqua : null,
       moyen_paiement_id: moyenId || null,
       montant: m,
       reference: reference.trim() || null,
@@ -2755,7 +2817,9 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
           <div style={{ position: "relative" }}>
             <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.35 }}>
               Finaliser votre paiement{" "}
-              {groupe ? `de ${liste.length} échéances` : `pour ${libelleCotisation(liste[0])}`}
+              {liste.length === 0
+                ? "d'avance"
+                : groupe ? `de ${liste.length} échéances` : `pour ${libelleCotisation(liste[0])}`}
             </div>
             <span style={{
               display: "inline-flex", marginTop: 8,
@@ -2777,18 +2841,62 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, onC
           }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 700 }}>
-                {groupe
-                  ? `${liste.length} échéances (${liste.map((c) => libelleCotisation(c)).join(", ")})`
-                  : libelleCotisation(liste[0])}
+                {liste.length === 0
+                  ? "Paiement d'avance"
+                  : groupe
+                    ? `${liste.length} échéances (${liste.map((c) => libelleCotisation(c)).join(", ")})`
+                    : libelleCotisation(liste[0])}
               </div>
               <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 2 }}>
                 {liste[0]?.type === "exceptionnelle" ? "Cotisation exceptionnelle" : "Cotisation"}
+                {moisAvance.length > 0 && (
+                  <> · + {moisAvance.length} mois d'avance ({formatPeriode(moisAvance[0])}
+                  {moisAvance.length > 1 ? ` → ${formatPeriode(moisAvance[moisAvance.length - 1])}` : ""})</>
+                )}
               </div>
             </div>
             <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0, marginLeft: 12 }}>{montant(restant)} FCFA</div>
           </div>
 
           {/* ---- Mode de paiement ---- */}
+          {avancePossible && moisDisponibles.length > 0 && (
+            <div style={{
+              background: avance ? PALETTE.blue50 : "#fff",
+              border: `1.5px solid ${avance ? C.primary : C.border}`,
+              borderRadius: R.md, padding: "12px 14px", marginBottom: 16,
+            }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: avanceSeule ? "default" : "pointer" }}>
+                <input
+                  type="checkbox" checked={avance} disabled={avanceSeule}
+                  onChange={(e) => setAvance(e.target.checked)}
+                  style={{ width: 18, height: 18, accentColor: C.primary }}
+                />
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: avance ? C.primary : C.text }}>
+                  {avanceSeule ? "Payer mes cotisations d'avance" : "Payer aussi les mois suivants"}
+                </span>
+              </label>
+              {avance && (
+                <div style={{ marginTop: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: C.textMuted }}>Jusqu'à</label>
+                  <select
+                    value={jusqua} onChange={(e) => setJusqua(e.target.value)}
+                    style={{ ...CHAMP_MEMBRE, marginTop: 5 }}
+                  >
+                    {moisDisponibles.map((p, i) => (
+                      <option key={p} value={p}>
+                        {formatPeriode(p)} ({i + 1} mois · {montant((i + 1) * montantMensuel)} FCFA)
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ fontSize: 11.5, color: C.textSubtle, marginTop: 6, lineHeight: 1.45 }}>
+                    Possible jusqu'à décembre. Les mois payés d'avance restent réglés,
+                    même si le montant de la cotisation change ensuite.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {moyens.length > 0 && (() => {
             const choisi = moyens.find((m) => m.id === moyenId) || moyens[0];
             return (

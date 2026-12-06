@@ -18,6 +18,9 @@ const LIBELLES = {
   moyen_paiement_ajoute: "Moyen de paiement ajouté",
   moyen_paiement_modifie: "Moyen de paiement modifié",
   moyen_paiement_supprime: "Moyen de paiement supprimé",
+  compte_google_rattache: "Compte Google rattaché à une fiche",
+  exercice_cloture: "Exercice clôturé",
+  exercice_rouvert: "Exercice rouvert",
 };
 
 export default function JournalPage() {

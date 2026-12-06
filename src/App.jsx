@@ -12,7 +12,7 @@ import { C, R, S, SHADOW, PALETTE, mono } from "./theme";
 
 import WelcomeScreen from "./WelcomeScreen";
 import LandingPage from "./LandingPage";
-import InscriptionOrganisationScreen from "./InscriptionOrganisationScreen";
+import InscriptionOrganisationScreen, { lireInscriptionGoogleEnAttente } from "./InscriptionOrganisationScreen";
 import DonPubliqueScreen from "./DonPubliqueScreen";
 import LoginScreen from "./LoginScreen";
 import AdhesionFlow from "./AdhesionFlow";
@@ -59,7 +59,7 @@ import MembreSupervisionAgr from "./MembreSupervisionAgr";
 import DonsPage from "./DonsPage";
 import SanctionsPage from "./SanctionsPage";
 import SplashScreen from "./SplashScreen";
-import ActivationScreen from "./ActivationScreen";
+import ActivationScreen, { lireActivationGoogleEnAttente } from "./ActivationScreen";
 import RecuperationScreen from "./RecuperationScreen";
 import PinLockScreen from "./PinLockScreen";
 import JournalPage from "./JournalPage";
@@ -67,7 +67,7 @@ import RolesPage from "./RolesPage";
 import ExploitantConsole from "./ExploitantConsole";
 import { consigner, EVENEMENTS } from "./journal";
 import { pinEstDefini } from "./pinLock";
-import { useParametrage, moduleActif, LOGO_DEFAUT, mesOrganisationsAdministrees, mesOrganisationsMembre, changerOrganisationActive } from "./useParametrage";
+import { useParametrage, moduleActif, LOGO_DEFAUT, mesOrganisationsAdministrees, mesOrganisationsMembre, changerOrganisationActive, rafraichirIdentite } from "./useParametrage";
 import { genererAttestation } from "./AttestationAdhesion";
 import { genererHistorique } from "./HistoriqueCotisations";
 import { usePermissions } from "./usePermissions";
@@ -98,6 +98,9 @@ function Shell() {
   const [orgActif, setOrgActif] = useState(null); // null = pas encore vérifié
   const [autresOrgsActives, setAutresOrgsActives] = useState([]);
   const [bascule, setBascule] = useState(false);
+  // inactive | en_cours | faite — rattachement des fiches après une
+  // connexion Google (voir lier_fiches_par_email en base).
+  const [liaisonGoogle, setLiaisonGoogle] = useState("inactive");
 
   const userId = session?.user?.id ?? null;
 
@@ -156,6 +159,30 @@ function Shell() {
     await changerOrganisationActive(id);
     setBascule(false);
   }
+
+  // Connexion Google : la fiche membre que le Bureau a enregistrée avec
+  // cette adresse Gmail est rattachée automatiquement, dans chaque
+  // organisation où elle existe. Lancé une fois par compte (userId), pas à
+  // chaque rafraîchissement de jeton. Sans effet pour un compte déjà relié.
+  useEffect(() => {
+    if (!session) { setLiaisonGoogle("inactive"); return; }
+    const meta = session.user?.app_metadata || {};
+    const fournisseurs = meta.providers || (meta.provider ? [meta.provider] : []);
+    if (!fournisseurs.includes("google")) { setLiaisonGoogle("inactive"); return; }
+    // Activation par code en cours de reprise : c'est le code qui désigne
+    // la fiche, pas l'adresse Gmail. On ne lance pas les deux en même temps.
+    if (lireActivationGoogleEnAttente()) { setLiaisonGoogle("inactive"); return; }
+
+    let actif = true;
+    setLiaisonGoogle("en_cours");
+    supabase.rpc("lier_fiches_par_email").then(async ({ data, error }) => {
+      if (error) console.warn("[App] lier_fiches_par_email :", error.message);
+      if (!error && data > 0) await rafraichirIdentite();
+      if (actif) setLiaisonGoogle("faite");
+    });
+    return () => { actif = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   // Charger la fiche membre. Les administrateurs sont d'abord des adhérents :
   // on charge leur fiche aussi, pour leur permettre de consulter leur espace.
@@ -271,6 +298,30 @@ function Shell() {
         Chargement…
       </div>
     );
+  }
+
+  // ---------- Retour de Google pendant une inscription d'organisation ----------
+  // Les données saisies ont été mises de côté avant le départ chez Google :
+  // l'écran d'inscription les reprend et crée l'organisation. Vérifié avant
+  // tout le reste, sinon le drapeau post_inscription_org bloquerait sur
+  // « Chargement… » (aucune organisation n'existe encore à ce stade).
+  const inscriptionGoogle = session && !isExploitant ? lireInscriptionGoogleEnAttente() : null;
+  if (inscriptionGoogle) {
+    return (
+      <InscriptionOrganisationScreen
+        reprise={{ ...inscriptionGoogle, email: session.user?.email || "" }}
+      />
+    );
+  }
+
+  // ---------- Retour de Google pendant une activation par code ----------
+  const activationGoogle = session && !isExploitant ? lireActivationGoogleEnAttente() : null;
+  if (activationGoogle) {
+    return <ActivationScreen reprise={activationGoogle} userId={session.user?.id} />;
+  }
+
+  if (session && liaisonGoogle === "en_cours") {
+    return <div style={ecranAttente}>Chargement…</div>;
   }
 
   // ---------- Juste après une inscription de mutuelle ----------
@@ -474,6 +525,21 @@ function Shell() {
 
   // ---------- Espace membre ----------
   if (enEspaceMembre) {
+    // Compte ouvert (souvent avec Google) mais relié à aucune organisation :
+    // ni fiche membre, ni rôle au Bureau. Plutôt que d'annoncer une adhésion
+    // « en attente » qui n'existe pas, on propose le code d'activation.
+    // (Avec Google, même via un lien ?org= qui résout une organisation
+    // publique : la personne n'y a pas de fiche, ce n'est pas une adhésion.)
+    if (!membre && (!params.organisation_id || liaisonGoogle === "faite")) {
+      return (
+        <CompteSansEspace
+          email={session.user?.email}
+          userId={session.user?.id}
+          onSignOut={signOut}
+        />
+      );
+    }
+
     if (!membre) {
       return (
         <div style={{ minHeight: "100vh", background: C.bg }}>
@@ -778,6 +844,141 @@ function BandeauBascule({ onRetour }) {
 }
 
 /* ---------------- Barre supérieure ---------------- */
+
+/* ---------------- Compte sans espace ---------------- */
+
+// Un compte connecté qui n'est rattaché à rien : typiquement une personne
+// qui s'est connectée avec un Gmail différent de celui enregistré par le
+// Bureau, ou dont la fiche n'a pas d'e-mail. Le code d'activation remis
+// par le Bureau relie alors CE compte à sa fiche, sans en créer un autre.
+function CompteSansEspace({ email, userId, onSignOut }) {
+  const [code, setCode] = useState("");
+  const [fiche, setFiche] = useState(null);
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState("");
+  const [fait, setFait] = useState(false);
+
+  async function verifier(e) {
+    e.preventDefault();
+    const saisi = code.trim().toUpperCase();
+    if (saisi.length !== 8) { setErreur("Le code comporte 8 caractères."); return; }
+    setEnvoi(true); setErreur("");
+    const { data, error } = await supabase.rpc("verifier_code_activation", { p_code: saisi });
+    setEnvoi(false);
+    if (error || !data || data.length === 0) {
+      setErreur("Ce code est invalide ou a expiré. Rapprochez-vous du Bureau.");
+      return;
+    }
+    setFiche(data[0]);
+  }
+
+  async function relier() {
+    setEnvoi(true); setErreur("");
+    const { error } = await supabase.rpc("consommer_code_activation", {
+      p_code: code.trim().toUpperCase(),
+      p_user_id: userId,
+    });
+    if (error) {
+      setEnvoi(false);
+      setErreur(/duplicate|unique|un_compte_par_organisation/i.test(error.message)
+        ? "Ce compte est déjà relié à une autre fiche dans cette organisation."
+        : "La liaison a échoué : " + error.message);
+      return;
+    }
+    await consigner(EVENEMENTS.ACTIVATION_COMPTE, { membre_id: fiche.id || fiche.membre_id });
+    setFait(true);
+    await rafraichirIdentite();
+    setTimeout(() => window.location.reload(), 1200);
+  }
+
+  const champ = {
+    width: "100%", boxSizing: "border-box", padding: "13px 14px", marginTop: 6,
+    border: `1.5px solid ${C.border}`, borderRadius: 10, ...mono,
+    fontSize: 18, letterSpacing: ".2em", textAlign: "center", textTransform: "uppercase",
+    background: C.surface, color: C.text, outline: "none",
+  };
+  const bouton = {
+    width: "100%", marginTop: 12, padding: "13px 16px", border: "none", borderRadius: 10,
+    background: C.primary, color: "#fff", fontFamily: "inherit", fontSize: 14.5,
+    fontWeight: 600, cursor: "pointer", opacity: envoi ? 0.65 : 1,
+  };
+
+  return (
+    <div style={ecranAttenteOrg}>
+      <UserCircle2 size={34} color={C.textSubtle} />
+      <h1 style={{ fontSize: 19, fontWeight: 700, margin: "14px 0 8px" }}>
+        {fait ? "Compte relié ✓" : "Aucun espace relié à ce compte"}
+      </h1>
+
+      {!fait && (
+        <p style={{ fontSize: 14, color: C.textMuted, maxWidth: "38ch", lineHeight: 1.6, margin: 0 }}>
+          Vous êtes connecté avec <strong style={{ color: C.text }}>{email || "ce compte"}</strong>,
+          mais aucune fiche ne porte cette adresse. Si le Bureau vous a remis un
+          code d'activation, saisissez-le pour relier ce compte à votre fiche.
+        </p>
+      )}
+
+      {!fait && !fiche && (
+        <form onSubmit={verifier} style={{ width: "100%", maxWidth: 320, marginTop: 20, textAlign: "left" }}>
+          <label style={{ fontSize: 13, fontWeight: 600, color: C.textMuted }}>Code d'activation</label>
+          <input
+            value={code} maxLength={8} autoComplete="off" placeholder="XXXXXXXX"
+            onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
+            style={champ}
+          />
+          <button type="submit" disabled={envoi} style={bouton}>
+            {envoi ? "Vérification…" : "Vérifier le code"}
+          </button>
+        </form>
+      )}
+
+      {!fait && fiche && (
+        <div style={{ width: "100%", maxWidth: 320, marginTop: 20 }}>
+          <div style={{
+            background: PALETTE.blue50, border: `1px solid ${PALETTE.blue100}`,
+            borderRadius: 12, padding: "13px 15px", fontSize: 14, color: C.textMuted,
+          }}>
+            Relier ce compte à la fiche de <strong style={{ color: C.text }}>{fiche.nom}</strong> ?
+          </div>
+          <button onClick={relier} disabled={envoi} style={bouton}>
+            {envoi ? "Liaison…" : "Oui, relier mon compte"}
+          </button>
+          <button
+            onClick={() => { setFiche(null); setCode(""); }}
+            disabled={envoi}
+            style={{ ...bouton, background: "none", color: C.textMuted, marginTop: 4 }}
+          >
+            Ce n'est pas moi
+          </button>
+        </div>
+      )}
+
+      {erreur && (
+        <p style={{ marginTop: 14, color: C.danger, fontSize: 13.5, maxWidth: "36ch", lineHeight: 1.5 }}>
+          {erreur}
+        </p>
+      )}
+
+      {!fait && (
+        <p style={{ fontSize: 12.5, color: C.textSubtle, maxWidth: "38ch", lineHeight: 1.55, marginTop: 18 }}>
+          Pas de code ? Demandez au Bureau d'enregistrer votre adresse Gmail sur
+          votre fiche, puis reconnectez-vous avec Google.
+        </p>
+      )}
+
+      <button
+        onClick={onSignOut}
+        style={{
+          marginTop: 18, display: "flex", alignItems: "center", gap: 8,
+          background: "none", border: "none", cursor: "pointer",
+          fontFamily: "inherit", fontSize: 13.5, fontWeight: 600, color: C.textMuted,
+        }}
+      >
+        <LogOut size={15} /> Se déconnecter
+      </button>
+    </div>
+  );
+}
 
 function TopBar({ onSignOut, logo, title, subtitle }) {
   return (

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   KeyRound, ArrowLeft, ArrowRight, Loader2, AlertCircle,
   CheckCircle2, UserCheck, ShieldCheck, Mail,
@@ -7,12 +7,127 @@ import { supabase } from "./supabaseClient";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import { consigner, EVENEMENTS } from "./journal";
 
-export default function ActivationScreen({ onBack }) {
-  const [etape, setEtape] = useState("code");   // code | confirmation | lien-envoye | succes
-  const [code, setCode] = useState("");
-  const [membre, setMembre] = useState(null);
+// Activation avec Google : le navigateur part chez Google puis revient sur
+// une page neuve. Le code et la fiche visée sont mis de côté ici, puis
+// repris par App.jsx au retour (voir lireActivationGoogleEnAttente).
+const CLE_ACTIVATION_GOOGLE = "babamoo_activation_google";
+const DUREE_VALIDITE_MS = 30 * 60 * 1000; // une demi-heure
+
+export function lireActivationGoogleEnAttente() {
+  try {
+    const brut = localStorage.getItem(CLE_ACTIVATION_GOOGLE);
+    if (!brut) return null;
+    const donnees = JSON.parse(brut);
+    if (!donnees?.code || Date.now() - (donnees.enregistre_le || 0) > DUREE_VALIDITE_MS) {
+      localStorage.removeItem(CLE_ACTIVATION_GOOGLE);
+      return null;
+    }
+    return donnees;
+  } catch {
+    return null;
+  }
+}
+
+function oublierActivationGoogle() {
+  try { localStorage.removeItem(CLE_ACTIVATION_GOOGLE); } catch { /* rien */ }
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.71v2.26h2.9c1.7-1.57 2.7-3.88 2.7-6.61z"/>
+      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.9-2.26c-.8.54-1.84.86-3.06.86-2.35 0-4.34-1.59-5.05-3.72H.98v2.33A9 9 0 009 18z"/>
+      <path fill="#FBBC05" d="M3.95 10.7A5.4 5.4 0 013.68 9c0-.59.1-1.17.27-1.7V4.97H.98A9 9 0 000 9c0 1.45.35 2.83.98 4.03l2.97-2.33z"/>
+      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.46 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.98 4.97l2.97 2.33C4.66 5.17 6.65 3.58 9 3.58z"/>
+    </svg>
+  );
+}
+
+/**
+ * reprise : { code, membre_id, nom } mis de côté avant le départ chez
+ * Google ; userId : le compte Google tout juste connecté. Dans ce cas,
+ * l'écran relie directement ce compte à la fiche, sans créer d'autre compte.
+ */
+export default function ActivationScreen({ onBack, reprise = null, userId = null }) {
+  const [etape, setEtape] = useState(reprise ? "reprise" : "code");   // code | confirmation | lien-envoye | succes | reprise
+  const [code, setCode] = useState(reprise?.code || "");
+  const [membre, setMembre] = useState(reprise ? { id: reprise.membre_id, nom: reprise.nom } : null);
   const [chargement, setChargement] = useState(false);
   const [erreur, setErreur] = useState("");
+  const repriseLancee = useRef(false);
+
+  // Retour de Google : on relie le compte à la fiche.
+  // useRef évite un double appel (React en mode strict monte deux fois).
+  useEffect(() => {
+    if (!reprise || !userId || repriseLancee.current) return;
+    repriseLancee.current = true;
+    relierCompteGoogle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function relierCompteGoogle() {
+    const { error } = await supabase.rpc("consommer_code_activation", {
+      p_code: reprise.code,
+      p_user_id: userId,
+    });
+
+    if (error) {
+      // La fiche a peut-être déjà été reliée à ce compte (même adresse Gmail
+      // que sur la fiche) : dans ce cas, c'est réussi quand même.
+      const { data: dejaRelie } = await supabase
+        .from("membres").select("id")
+        .eq("id", reprise.membre_id).eq("user_id", userId)
+        .limit(1);
+
+      if (!dejaRelie?.length) {
+        oublierActivationGoogle();
+        setErreur(/duplicate|unique|un_compte_par_organisation/i.test(error.message)
+          ? "Ce compte Google est déjà relié à une autre fiche dans cette organisation. Rapprochez-vous du Bureau."
+          : "La liaison avec votre compte Google a échoué : " + error.message);
+        setEtape("echec-reprise");
+        return;
+      }
+    }
+
+    oublierActivationGoogle();
+    await consigner(EVENEMENTS.ACTIVATION_COMPTE, { membre_id: reprise.membre_id, via: "google" });
+    setEtape("succes");
+    setTimeout(() => window.location.reload(), 2600);
+  }
+
+  async function abandonnerReprise() {
+    oublierActivationGoogle();
+    await supabase.auth.signOut();
+    window.location.reload();
+  }
+
+  async function activerAvecGoogle() {
+    setChargement(true);
+    setErreur("");
+    try {
+      localStorage.setItem(CLE_ACTIVATION_GOOGLE, JSON.stringify({
+        code: code.trim().toUpperCase(),
+        membre_id: membre.id || membre.membre_id,
+        nom: membre.nom,
+        enregistre_le: Date.now(),
+      }));
+    } catch {
+      setChargement(false);
+      setErreur("Votre navigateur bloque l'enregistrement temporaire du code. Utilisez l'activation sans Google.");
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      oublierActivationGoogle();
+      setChargement(false);
+      setErreur("Connexion à Google impossible : " + error.message);
+    }
+    // Sans erreur, le navigateur part chez Google : la suite se fait au retour.
+  }
 
   async function verifier(e) {
     e.preventDefault();
@@ -139,7 +254,7 @@ export default function ActivationScreen({ onBack }) {
       <style>{CSS}</style>
 
       <div className="ac-carte">
-        {etape !== "succes" && etape !== "lien-envoye" && (
+        {etape !== "succes" && etape !== "lien-envoye" && etape !== "reprise" && etape !== "echec-reprise" && (
           <button className="ac-retour" onClick={onBack}>
             <ArrowLeft size={15} /> Retour
           </button>
@@ -211,10 +326,24 @@ export default function ActivationScreen({ onBack }) {
               <div className="ac-erreur"><AlertCircle size={16} /> {erreur}</div>
             )}
 
+            {/* Google en premier : le membre garde un accès simple, sans
+                mot de passe, et peut se reconnecter depuis n'importe quel
+                téléphone. L'activation classique reste disponible. */}
+            <button className="ac-btn ac-btn-google" onClick={activerAvecGoogle} disabled={chargement}>
+              {chargement
+                ? <><Loader2 size={17} className="ac-spin" /> Patientez…</>
+                : <><GoogleIcon /> C'est bien moi, activer avec Google</>}
+            </button>
+            <p className="ac-google-aide">
+              Recommandé : vous vous reconnecterez ensuite d'un clic avec Google.
+            </p>
+
+            <div className="ac-separateur"><span>ou</span></div>
+
             <button className="ac-btn" onClick={activer} disabled={chargement}>
               {chargement
                 ? <><Loader2 size={17} className="ac-spin" /> Activation…</>
-                : <><ShieldCheck size={17} /> C'est bien moi, activer</>}
+                : <><ShieldCheck size={17} /> C'est bien moi, activer sans Google</>}
             </button>
 
             <button
@@ -240,6 +369,32 @@ export default function ActivationScreen({ onBack }) {
 
             <button className="ac-btn" onClick={onBack}>
               Revenir à l'accueil
+            </button>
+          </>
+        )}
+
+        {/* ---- Retour de Google : liaison en cours ---- */}
+        {etape === "reprise" && (
+          <>
+            <div className="ac-icone"><Loader2 size={28} className="ac-spin" /></div>
+            <h1 className="ac-titre">Activation en cours…</h1>
+            <p className="ac-sous">
+              Votre compte Google est en train d'être relié à la fiche
+              de {membre?.nom || "ce membre"}.
+            </p>
+          </>
+        )}
+
+        {/* ---- Retour de Google : échec ---- */}
+        {etape === "echec-reprise" && (
+          <>
+            <div className="ac-icone"><AlertCircle size={28} /></div>
+            <h1 className="ac-titre">Activation non terminée</h1>
+            {erreur && (
+              <div className="ac-erreur" style={{ marginTop: 16 }}><AlertCircle size={16} /> {erreur}</div>
+            )}
+            <button className="ac-btn" onClick={abandonnerReprise}>
+              Se déconnecter et recommencer
             </button>
           </>
         )}
@@ -330,6 +485,16 @@ const CSS = `
 }
 .ac-btn:hover:not(:disabled){ background:${C.primaryDark}; }
 .ac-btn:disabled{ opacity:.55; cursor:not-allowed; }
+.ac-btn-google{
+  background:${C.surface}; color:${C.text}; border:1.5px solid ${C.border};
+}
+.ac-btn-google:hover:not(:disabled){ background:${C.bg}; border-color:${PALETTE.grey300}; }
+.ac-google-aide{ font-size:12.5px; color:${C.textSubtle}; margin:8px 0 0; line-height:1.45; }
+.ac-separateur{
+  display:flex; align-items:center; gap:${S.md}px; margin:${S.lg}px 0;
+  color:${C.textSubtle}; font-size:13px;
+}
+.ac-separateur::before,.ac-separateur::after{ content:""; flex:1; height:1px; background:${C.border}; }
 
 .ac-lien{
   background:none; border:none; padding:0; margin-top:${S.md}px;

@@ -151,6 +151,24 @@ export default function LoginScreen({ onAdhesion, onBack }) {
             </p>
           </header>
 
+          {/* Google en premier : un clic, pas de mot de passe à retenir,
+              pas d'e-mail de confirmation à attendre. La fiche membre est
+              rattachée automatiquement si le Bureau l'a enregistrée avec
+              cette même adresse Gmail (voir lier_fiches_par_email). */}
+          <button
+            type="button" className="btn btn-google"
+            onClick={handleGoogleLogin} disabled={loadingGoogle}
+          >
+            {loadingGoogle
+              ? <><Loader2 size={18} className="spin" /> Redirection…</>
+              : <><GoogleIcon /> Continuer avec Google</>}
+          </button>
+          <p className="google-aide">
+            Recommandé si le Bureau a enregistré votre adresse Gmail.
+          </p>
+
+          <div className="divider divider-haut"><span>ou avec votre e-mail ou téléphone</span></div>
+
           <form onSubmit={handleLogin} className="form">
             <Field label="E-mail ou téléphone" htmlFor="identifiant">
               <input
@@ -187,16 +205,6 @@ export default function LoginScreen({ onAdhesion, onBack }) {
               </button>
             )}
 
-            <div className="divider"><span>ou</span></div>
-
-            <button
-              type="button" className="btn btn-google"
-              onClick={handleGoogleLogin} disabled={loadingGoogle}
-            >
-              {loadingGoogle
-                ? <><Loader2 size={18} className="spin" /> Redirection…</>
-                : <><GoogleIcon /> Continuer avec Google</>}
-            </button>
           </form>
 
           <footer className="card-footer">
@@ -613,7 +621,11 @@ const CSS = `
 .btn-ghost:not(:disabled):hover{ border-color:${C.primary}; background:${PALETTE.blue50}; }
 .btn-google{
   background:${C.surface}; color:${C.text}; border:1.5px solid ${C.border};
-  margin-top:-4px;
+  box-shadow:${SHADOW.sm}; padding:16px 20px; font-size:16.5px;
+}
+.google-aide{
+  font-size:12.5px; color:${C.textSubtle}; text-align:center;
+  margin:8px 0 0; line-height:1.45;
 }
 .btn-google:not(:disabled):hover{ border-color:${PALETTE.grey300}; background:${C.bg}; }
 .lien-mdp-oublie{
@@ -625,6 +637,8 @@ const CSS = `
 
 .divider{ display:flex; align-items:center; gap:${S.md}px; color:${C.textSubtle}; font-size:13px; }
 .divider::before,.divider::after{ content:""; flex:1; height:1px; background:${C.border}; }
+.divider span{ white-space:nowrap; }
+.divider-haut{ margin:${S.lg}px 0; }
 
 .alert{
   display:flex; align-items:flex-start; gap:10px;

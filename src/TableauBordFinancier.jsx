@@ -208,7 +208,7 @@ export default function TableauBordFinancier() {
 
   async function chargerCotisations() {
     try {
-      const [membresRes, cotisRes, aidesRes, ticketsRes, exceptRes] = await Promise.all([
+      const [membresRes, cotisRes, aidesRes, ticketsRes, exceptRes, soldeLivreRes] = await Promise.all([
         supabase.from("membres")
           .select("id, nom, poste, statut_cotisation, actif")
           .eq("organisation_id", params.organisation_id),
@@ -233,6 +233,10 @@ export default function TableauBordFinancier() {
           .select("montant_paye")
           .eq("organisation_id", params.organisation_id)
           .eq("type", "exceptionnelle"),
+        // Solde du livre de comptes, calculé en base : le même chiffre que
+        // la page Comptabilité et que la carte « La caisse » des membres
+        // (toutes les entrées − toutes les sorties, dépenses comprises).
+        supabase.rpc("solde_caisse_bureau", { p_org: params.organisation_id }),
       ]);
 
       const membres = membresRes.data || [];
@@ -291,7 +295,12 @@ export default function TableauBordFinancier() {
       setStats({
         totalMembres: actifs.length, aJour, partiel, enRetard, nouveaux, taux,
         totalPaye, totalDu, totalAides, cagnotte, totalExceptionnelles,
-        solde: totalPaye + totalExceptionnelles - totalAides,
+        // Repli sur l'ancien calcul seulement si aligner_solde_caisse.sql
+        // n'a pas encore été exécuté.
+        soldeLivre: !soldeLivreRes.error && soldeLivreRes.data !== null,
+        solde: !soldeLivreRes.error && soldeLivreRes.data !== null
+          ? Number(soldeLivreRes.data)
+          : totalPaye + totalExceptionnelles - totalAides,
         evolution, repartition, retardataires,
         aidesEnCours: aides.filter((a) => ["en_attente", "en_examen"].includes(a.statut)).length,
       });
@@ -370,7 +379,9 @@ export default function TableauBordFinancier() {
             <BlocTresorerie stats={{
               solde: stats.solde,
               totalPaye: stats.totalPaye,
-              hintSolde: stats.totalExceptionnelles > 0
+              hintSolde: stats.soldeLivre
+                ? "Livre de comptes : entrées \u2212 sorties"
+                : stats.totalExceptionnelles > 0
                 ? `Cotisations (dont ${montant(stats.totalExceptionnelles)} F exceptionnelles) \u2212 aides versées`
                 : "Cotisations \u2212 aides versées",
               hintEncaisse: `sur ${montant(stats.totalDu)} F attendus`,
@@ -563,7 +574,7 @@ export default function TableauBordFinancier() {
 const INDICATEURS_TRANSPARENCE = [
   { cle: "transparence_encaisse", label: "Montants encaissés", detail: "Mois en cours et année" },
   { cle: "transparence_collecte", label: "Taux de collecte", detail: "Membres à jour sur le total" },
-  { cle: "transparence_solde", label: "Solde de la caisse", detail: "Cotisations moins aides versées" },
+  { cle: "transparence_solde", label: "Solde de la caisse", detail: "Le solde du livre de comptes" },
   { cle: "transparence_aides", label: "Aides versées", detail: "Total, sans les bénéficiaires" },
 ];
 

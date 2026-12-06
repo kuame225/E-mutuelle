@@ -60,7 +60,7 @@ export default function CarteCaisseOrganisation({ organisationId, nomOrganisatio
       id: "solde", Icon: Landmark, couleur: PALETTE.blue800 || C.primary,
       label: "Solde de la caisse",
       valeur: `${montant(d.solde)} F`,
-      detail: "cotisations − aides versées",
+      detail: "entrées − sorties, comme au livre de comptes",
     });
   }
   if (d.aides_total !== undefined) {

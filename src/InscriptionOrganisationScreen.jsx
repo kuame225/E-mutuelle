@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Building2, ArrowLeft, ArrowRight, Loader2, AlertCircle,
   CheckCircle2, Mail, Lock, MapPin, Briefcase, ShieldCheck, Sliders,
@@ -8,6 +8,43 @@ import { supabase } from "./supabaseClient";
 import { TYPES_ORGANISATION, motPourType } from "./vocabulaire";
 import { rafraichirIdentite } from "./useParametrage";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
+
+// Inscription avec Google : le navigateur part chez Google puis revient
+// sur une page neuve. Tout ce qui a été saisi est donc mis de côté ici,
+// puis repris par App.jsx au retour (voir lireInscriptionGoogleEnAttente).
+const CLE_INSCRIPTION_GOOGLE = "babamoo_inscription_google";
+const DUREE_VALIDITE_MS = 60 * 60 * 1000; // une heure
+
+export function lireInscriptionGoogleEnAttente() {
+  try {
+    const brut = localStorage.getItem(CLE_INSCRIPTION_GOOGLE);
+    if (!brut) return null;
+    const donnees = JSON.parse(brut);
+    if (!donnees?.sigle || !donnees?.nom
+        || Date.now() - (donnees.enregistre_le || 0) > DUREE_VALIDITE_MS) {
+      localStorage.removeItem(CLE_INSCRIPTION_GOOGLE);
+      return null;
+    }
+    return donnees;
+  } catch {
+    return null;
+  }
+}
+
+function oublierInscriptionGoogle() {
+  try { localStorage.removeItem(CLE_INSCRIPTION_GOOGLE); } catch { /* rien */ }
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 01-1.8 2.71v2.26h2.9c1.7-1.57 2.7-3.88 2.7-6.61z"/>
+      <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.9-2.26c-.8.54-1.84.86-3.06.86-2.35 0-4.34-1.59-5.05-3.72H.98v2.33A9 9 0 009 18z"/>
+      <path fill="#FBBC05" d="M3.95 10.7A5.4 5.4 0 013.68 9c0-.59.1-1.17.27-1.7V4.97H.98A9 9 0 000 9c0 1.45.35 2.83.98 4.03l2.97-2.33z"/>
+      <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.46 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 00.98 4.97l2.97 2.33C4.66 5.17 6.65 3.58 9 3.58z"/>
+    </svg>
+  );
+}
 
 // Un exemple de dénomination par type, pour que le placeholder du champ
 // ne suggère plus systématiquement une mutuelle — repéré comme un oubli
@@ -285,22 +322,29 @@ function IllustrationTableauBord() {
   );
 }
 
-export default function InscriptionOrganisationScreen({ onBack }) {
+export default function InscriptionOrganisationScreen({ onBack, reprise = null }) {
   // Le choix du type vient en premier : il détermine le vocabulaire et les
   // modules de toute l'organisation, et donne au formulaire suivant des
   // libellés déjà adaptés (« Sigle de l'association », etc.).
-  const [etape, setEtape] = useState("type"); // type | formulaire | modules | recapitulatif | sigle_seul | succes
+  //
+  // « reprise » : retour de Google avec une session ouverte. Les données
+  // mises de côté avant le départ sont reprises telles quelles, et la
+  // création de l'organisation se lance d'elle-même.
+  const [etape, setEtape] = useState(reprise ? "reprise" : "type"); // type | formulaire | modules | recapitulatif | sigle_seul | succes | reprise
 
-  const [type, setType] = useState(null);
-  const [nom, setNom] = useState("");
-  const [sigle, setSigle] = useState("");
-  const [secteur, setSecteur] = useState("");
-  const [localite, setLocalite] = useState("");
-  const [contact, setContact] = useState("");
-  const [email, setEmail] = useState("");
+  const [type, setType] = useState(reprise?.type || null);
+  const [nom, setNom] = useState(reprise?.nom || "");
+  const [sigle, setSigle] = useState(reprise?.sigle || "");
+  const [secteur, setSecteur] = useState(reprise?.secteur || "");
+  const [localite, setLocalite] = useState(reprise?.localite || "");
+  const [contact, setContact] = useState(reprise?.contact || "");
+  const [email, setEmail] = useState(reprise?.email || "");
   const [motDePasse, setMotDePasse] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const [modules, setModules] = useState({});
+  const [modules, setModules] = useState(reprise?.modules || {});
+  // Google proposé en premier ; le mot de passe reste possible.
+  const [acces, setAcces] = useState("google"); // google | motdepasse
+  const repriseLancee = useRef(false);
 
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState("");
@@ -309,7 +353,8 @@ export default function InscriptionOrganisationScreen({ onBack }) {
   // fonction que la création utilisera — jamais une copie de cette
   // logique réécrite ici, qui finirait par diverger du serveur.
   useEffect(() => {
-    if (!type) return;
+    // En reprise, les modules choisis avant le départ chez Google font foi.
+    if (!type || reprise) return;
     supabase.rpc("modules_par_defaut", { p_type: type }).then(({ data }) => {
       if (data) setModules(data);
     });
@@ -329,6 +374,7 @@ export default function InscriptionOrganisationScreen({ onBack }) {
     if (!nom.trim()) return "Indiquez la dénomination complète de l'organisation.";
     if (!sigle.trim()) return "Indiquez un sigle.";
     if (sigle.trim().length > 20) return "Le sigle doit rester court : 20 caractères au maximum.";
+    if (acces === "google") return null;
     if (!email.trim()) return "Indiquez une adresse e-mail.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return "Adresse e-mail invalide.";
     if (motDePasse.length < 8) return "Le mot de passe doit contenir au moins 8 caractères.";
@@ -360,7 +406,7 @@ export default function InscriptionOrganisationScreen({ onBack }) {
     // suite : un échec d'envoi ne doit pas empêcher l'inscription elle-même,
     // qui a déjà réussi à ce stade.
     supabase.functions.invoke("notifier-inscription", {
-      body: { nom: nom.trim(), sigle: sigle.trim(), email: email.trim().toLowerCase() },
+      body: { nom: nom.trim(), sigle: sigle.trim(), email: (reprise?.email || email).trim().toLowerCase() },
     }).catch((e) => console.error("[InscriptionOrganisationScreen] notifier-inscription a échoué :", e));
 
     // Notification push à l'exploitant, si un appareil est abonné — voir
@@ -376,6 +422,10 @@ export default function InscriptionOrganisationScreen({ onBack }) {
     // quelle que soit la rapidité de useParametrage à ce moment précis.
     // Retiré par Shell() lui-même dès que l'état de l'organisation est connu.
     sessionStorage.setItem("post_inscription_org", "1");
+
+    // L'organisation existe : plus rien à reprendre au prochain chargement.
+    // Retiré AVANT rafraichirIdentite(), qui fait réafficher App.jsx.
+    oublierInscriptionGoogle();
 
     // Point corrigé : useParametrage() avait déjà résolu "aucune organisation"
     // juste après signUp() (avant que creer_organisation() n'ait fini), et
@@ -407,8 +457,61 @@ export default function InscriptionOrganisationScreen({ onBack }) {
     setEtape("modules");
   }
 
+  // Retour de Google : la session est ouverte, on crée l'organisation.
+  // useRef évite un double appel (React en mode strict monte deux fois).
+  useEffect(() => {
+    if (!reprise || repriseLancee.current) return;
+    repriseLancee.current = true;
+    sessionStorage.setItem("post_inscription_org", "1");
+    creerOrganisation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function abandonnerReprise() {
+    oublierInscriptionGoogle();
+    sessionStorage.removeItem("post_inscription_org");
+    await supabase.auth.signOut();
+    window.location.reload();
+  }
+
+  async function partirChezGoogle() {
+    setEnvoi(true);
+    setErreur("");
+    try {
+      localStorage.setItem(CLE_INSCRIPTION_GOOGLE, JSON.stringify({
+        type: type || "mutuelle",
+        nom: nom.trim(), sigle: sigle.trim(),
+        secteur: secteur.trim(), localite: localite.trim(), contact: contact.trim(),
+        modules,
+        enregistre_le: Date.now(),
+      }));
+    } catch {
+      setEnvoi(false);
+      setErreur("Votre navigateur bloque l'enregistrement temporaire des données. Utilisez plutôt un e-mail et un mot de passe.");
+      return;
+    }
+    sessionStorage.setItem("post_inscription_org", "1");
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      oublierInscriptionGoogle();
+      sessionStorage.removeItem("post_inscription_org");
+      setEnvoi(false);
+      setErreur("Connexion à Google impossible : " + error.message);
+    }
+    // Sans erreur, le navigateur part chez Google : la suite se fait au retour.
+  }
+
   async function soumettre(e) {
     e?.preventDefault();
+
+    if (acces === "google") {
+      await partirChezGoogle();
+      return;
+    }
 
     setEnvoi(true);
     setErreur("");
@@ -531,6 +634,20 @@ export default function InscriptionOrganisationScreen({ onBack }) {
     );
   }
 
+  if (etape === "reprise") {
+    return (
+      <PageInscription>
+        <div className="io-carte io-carte-centree">
+          <div className="io-icone"><Loader2 size={28} className="io-spin" /></div>
+          <h1 className="io-titre">Création de l'espace {sigle}…</h1>
+          <p className="io-sous" style={{ margin: "8px auto 0" }}>
+            Votre compte Google est bien relié. Encore un instant.
+          </p>
+        </div>
+      </PageInscription>
+    );
+  }
+
   if (etape === "succes") {
     return (
       <PageInscription>
@@ -580,6 +697,12 @@ export default function InscriptionOrganisationScreen({ onBack }) {
                 ? <><Loader2 size={17} className="io-spin" /> Création…</>
                 : <>Créer l'espace <ArrowRight size={17} /></>}
             </button>
+
+            {reprise && (
+              <button type="button" className="io-lien-alt" onClick={abandonnerReprise} disabled={envoi}>
+                Abandonner et se déconnecter
+              </button>
+            )}
           </form>
         </div>
       </PageInscription>
@@ -706,7 +829,10 @@ export default function InscriptionOrganisationScreen({ onBack }) {
                 {secteur && <div className="io-recap-ligne"><span>Secteur</span><strong>{secteur}</strong></div>}
                 {localite && <div className="io-recap-ligne"><span>Localité</span><strong>{localite}</strong></div>}
                 {contact && <div className="io-recap-ligne"><span>Contact</span><strong>{contact}</strong></div>}
-                <div className="io-recap-ligne"><span>Votre e-mail</span><strong>{email}</strong></div>
+                <div className="io-recap-ligne">
+                  <span>Votre accès</span>
+                  <strong>{acces === "google" ? "Compte Google" : email}</strong>
+                </div>
               </div>
 
               <div className="io-section-titre io-section-suite">Modules activés</div>
@@ -735,11 +861,19 @@ export default function InscriptionOrganisationScreen({ onBack }) {
                 <div className="io-erreur"><AlertCircle size={16} /> {erreur}</div>
               )}
 
-              <button className="io-btn" onClick={soumettre} disabled={envoi}>
-                {envoi
-                  ? <><Loader2 size={17} className="io-spin" /> Création…</>
-                  : <>Confirmer et créer mon espace <ArrowRight size={17} /></>}
-              </button>
+              {acces === "google" ? (
+                <button className="io-btn io-btn-google" onClick={soumettre} disabled={envoi}>
+                  {envoi
+                    ? <><Loader2 size={17} className="io-spin" /> Redirection vers Google…</>
+                    : <><GoogleIcon /> Confirmer avec Google</>}
+                </button>
+              ) : (
+                <button className="io-btn" onClick={soumettre} disabled={envoi}>
+                  {envoi
+                    ? <><Loader2 size={17} className="io-spin" /> Création…</>
+                    : <>Confirmer et créer mon espace <ArrowRight size={17} /></>}
+                </button>
+              )}
 
               <p className="io-legal">
                 Vous devenez administrateur de cette organisation. Vous pourrez ensuite
@@ -799,15 +933,40 @@ export default function InscriptionOrganisationScreen({ onBack }) {
 
               <div className="io-section-titre io-section-suite">Votre accès</div>
 
-              <Champ label="Votre adresse e-mail" value={email} onChange={setEmail}
-                type="email" Icon={Mail} placeholder="vous@exemple.com" />
+              {acces === "google" ? (
+                <>
+                  <div className="io-acces-google">
+                    <span className="io-acces-google-logo"><GoogleIcon /></span>
+                    <div>
+                      <strong>Avec votre compte Google</strong>
+                      <span>
+                        Aucun mot de passe à créer. Vous choisirez votre compte
+                        Google à la dernière étape.
+                      </span>
+                    </div>
+                    <CheckCircle2 size={18} className="io-acces-google-coche" />
+                  </div>
+                  <button type="button" className="io-lien-alt" onClick={() => { setAcces("motdepasse"); setErreur(""); }}>
+                    Je préfère un e-mail et un mot de passe
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Champ label="Votre adresse e-mail" value={email} onChange={setEmail}
+                    type="email" Icon={Mail} placeholder="vous@exemple.com" />
 
-              <div className="io-duo">
-                <Champ label="Mot de passe" value={motDePasse} onChange={setMotDePasse}
-                  type="password" Icon={Lock} placeholder="••••••••" />
-                <Champ label="Confirmer" value={confirmation} onChange={setConfirmation}
-                  type="password" Icon={Lock} placeholder="••••••••" />
-              </div>
+                  <div className="io-duo">
+                    <Champ label="Mot de passe" value={motDePasse} onChange={setMotDePasse}
+                      type="password" Icon={Lock} placeholder="••••••••" />
+                    <Champ label="Confirmer" value={confirmation} onChange={setConfirmation}
+                      type="password" Icon={Lock} placeholder="••••••••" />
+                  </div>
+
+                  <button type="button" className="io-lien-alt" onClick={() => { setAcces("google"); setErreur(""); }}>
+                    <GoogleIcon /> Utiliser plutôt mon compte Google
+                  </button>
+                </>
+              )}
 
               {erreur && (
                 <div className="io-erreur"><AlertCircle size={16} /> {erreur}</div>
@@ -1252,6 +1411,31 @@ const CSS = `
 }
 .io-btn:hover:not(:disabled){ transform:translateY(-1px); box-shadow:0 6px 18px -4px ${C.primary}aa; }
 .io-btn:disabled{ opacity:.6; cursor:not-allowed; }
+.io-btn-google{
+  background:${C.surface}; color:${C.text}; border:1.5px solid ${C.border};
+  box-shadow:${SHADOW.sm};
+}
+.io-btn-google:hover:not(:disabled){ box-shadow:${SHADOW.md}; border-color:${PALETTE.grey300}; }
+
+.io-acces-google{
+  display:flex; align-items:center; gap:12px;
+  background:${PALETTE.blue50}; border:1.5px solid ${C.primary};
+  border-radius:${R.md}px; padding:13px 15px;
+}
+.io-acces-google > div{ display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
+.io-acces-google strong{ font-size:14px; color:${C.text}; }
+.io-acces-google span{ font-size:12.5px; color:${C.textMuted}; line-height:1.45; }
+.io-acces-google-logo{
+  width:36px; height:36px; border-radius:50%; background:${C.surface}; flex-shrink:0;
+  display:flex !important; align-items:center; justify-content:center; box-shadow:${SHADOW.xs};
+}
+.io-acces-google-coche{ color:${C.primary}; flex-shrink:0; }
+.io-lien-alt{
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  background:none; border:none; padding:4px 0; cursor:pointer;
+  font-family:inherit; font-size:13px; font-weight:600; color:${C.primary};
+}
+.io-lien-alt:hover:not(:disabled){ text-decoration:underline; }
 
 .io-legal{
   font-size:12px; color:${C.textSubtle}; line-height:1.55;

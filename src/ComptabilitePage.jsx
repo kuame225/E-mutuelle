@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   TrendingUp, TrendingDown, Wallet, Download, RefreshCw,
   ArrowUpRight, ArrowDownRight, Banknote, Smartphone, Search, Receipt, Ticket,
-  HandCoins,
+  HandCoins, Lock, Unlock, CalendarCheck, FileText, AlertTriangle, History, X, Loader2,
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import { supabase } from "./supabaseClient";
@@ -15,22 +15,35 @@ const FILTRES = [
   { id: "sorties", label: "Sorties" },
 ];
 
+const ANNEE_COURANTE = String(new Date().getFullYear());
+const anneeDe = (o) => String(o.date).slice(0, 4);
+const net = (ops) => ops.reduce((s, o) => s + (o.sens === "entree" ? o.montant : -o.montant), 0);
+
 export default function ComptabilitePage() {
   const { params } = useParametrage();
   const [operations, setOperations] = useState([]);
-  const [balance, setBalance] = useState({ entrees: 0, sorties: 0, solde: 0 });
-  const [parMode, setParMode] = useState({});
-  const [parNature, setParNature] = useState({ cotisations: 0, droits: 0, tombola: 0, diverses: 0 });
-  const [periodes, setPeriodes] = useState([]);
+  const [exercices, setExercices] = useState([]);
+  // Table « exercices » absente (script SQL pas encore exécuté) : le livre
+  // fonctionne comme avant, seules la clôture et le report sont masqués.
+  const [exercicesDispo, setExercicesDispo] = useState(true);
+  const [annee, setAnnee] = useState(ANNEE_COURANTE);
   const [periode, setPeriode] = useState("toutes");
   const [filtre, setFiltre] = useState("tout");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
+  // Clôture / réouverture
+  const [modal, setModal] = useState(null); // null | "cloture" | "rouvrir"
+  const [apercu, setApercu] = useState(null);
+  const [observations, setObservations] = useState("");
+  const [motif, setMotif] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const [erreurModal, setErreurModal] = useState("");
+
   async function charger() {
     setLoading(true);
 
-    const [paieRes, aideRes, droitRes, baremeRes, tickRes, tirageRes, operRes] = await Promise.all([
+    const [paieRes, aideRes, droitRes, baremeRes, tickRes, tirageRes, operRes, exoRes] = await Promise.all([
       // paiements n'a pas de organisation_id propre : on filtre via la
       // cotisation liée, avec !inner pour que le filtre s'applique bien
       // (sinon .eq() sur une relation imbriquée sans !inner est ignoré).
@@ -68,6 +81,10 @@ export default function ComptabilitePage() {
         .select("*")
         .eq("organisation_id", params.organisation_id)
         .order("date_operation", { ascending: false }),
+      supabase.from("exercices")
+        .select("*")
+        .eq("organisation_id", params.organisation_id)
+        .order("annee", { ascending: true }),
     ]);
 
     // Libellés officiels des prestations (article 19 et suivants)
@@ -170,41 +187,87 @@ export default function ComptabilitePage() {
       date: a.decide_le || a.created_at,
     }));
 
-    const entrees = [...cotisations, ...droits, ...tickets, ...recettesDiverses];
-    const sorties = [...aides, ...lots, ...depensesDiverses];
-
-    const toutes = [...entrees, ...sorties]
+    const toutes = [...cotisations, ...droits, ...tickets, ...recettesDiverses,
+                    ...aides, ...lots, ...depensesDiverses]
       .sort((a, b) => new Date(b.date) - new Date(a.date));
 
-    const totalE = entrees.reduce((s, o) => s + o.montant, 0);
-    const totalS = sorties.reduce((s, o) => s + o.montant, 0);
-
-    // Répartition des entrées par mode de règlement
-    const modes = {};
-    entrees.forEach((o) => {
-      modes[o.mode] = (modes[o.mode] || 0) + o.montant;
-    });
-
-    // Mois disponibles
-    const mois = [...new Set(toutes.map((o) => String(o.date).slice(0, 7)))]
-      .sort().reverse();
-
     setOperations(toutes);
-    setBalance({ entrees: totalE, sorties: totalS, solde: totalE - totalS });
-    setParMode(modes);
-    setParNature({
-      cotisations: cotisations.reduce((s, o) => s + o.montant, 0),
-      droits: droits.reduce((s, o) => s + o.montant, 0),
-      tombola: tickets.reduce((s, o) => s + o.montant, 0),
-      diverses: recettesDiverses.reduce((s, o) => s + o.montant, 0),
-    });
-    setPeriodes(mois);
+    setExercicesDispo(!exoRes.error);
+    setExercices((exoRes.data || []).map((e) => ({
+      ...e,
+      annee: Number(e.annee),
+      solde_ouverture: Number(e.solde_ouverture),
+      total_entrees: Number(e.total_entrees),
+      total_sorties: Number(e.total_sorties),
+      solde_cloture: Number(e.solde_cloture),
+    })));
     setLoading(false);
   }
 
   useEffect(() => { charger(); }, []);
 
-  const visibles = operations.filter((o) => {
+  /* ---------- Exercice sélectionné ---------- */
+
+  const enTout = annee === "tout";
+  const exoParAnnee = Object.fromEntries(exercices.map((e) => [String(e.annee), e]));
+  const dernierCloture = exercices.length ? Math.max(...exercices.map((e) => e.annee)) : null;
+  const premierCloture = exercices.length ? Math.min(...exercices.map((e) => e.annee)) : null;
+
+  const annees = [...new Set([
+    ANNEE_COURANTE,
+    ...operations.map(anneeDe),
+    ...exercices.map((e) => String(e.annee)),
+  ])].filter((a) => /^\d{4}$/.test(a)).sort().reverse();
+
+  // Solde d'ouverture : solde figé du dernier exercice clôturé avant cette
+  // année, plus ce qui s'est passé entre les deux ; sans clôture
+  // antérieure, tout l'historique. Même règle que bilan_exercice en base.
+  function ouvertureCalculee(an) {
+    const n = Number(an);
+    const base = exercices.filter((e) => e.annee < n).sort((a, b) => b.annee - a.annee)[0];
+    if (base) {
+      return base.solde_cloture + net(operations.filter((o) => {
+        const y = Number(anneeDe(o));
+        return y > base.annee && y < n;
+      }));
+    }
+    return net(operations.filter((o) => Number(anneeDe(o)) < n));
+  }
+
+  const opsAnnee = enTout ? operations : operations.filter((o) => anneeDe(o) === annee);
+  const entreesAnnee = opsAnnee.filter((o) => o.sens === "entree");
+  const totalE = entreesAnnee.reduce((s, o) => s + o.montant, 0);
+  const totalS = opsAnnee.filter((o) => o.sens === "sortie").reduce((s, o) => s + o.montant, 0);
+
+  const exo = enTout ? null : exoParAnnee[annee] || null;
+  // Exercice clôturé : on affiche les chiffres FIGÉS à la clôture.
+  const ouverture = enTout ? 0 : (exo ? exo.solde_ouverture : ouvertureCalculee(annee));
+  const entreesAff = exo ? exo.total_entrees : totalE;
+  const sortiesAff = exo ? exo.total_sorties : totalS;
+  const soldeAff = exo ? exo.solde_cloture : ouverture + totalE - totalS;
+  const ecart = exo ? (totalE - totalS) - (exo.total_entrees - exo.total_sorties) : 0;
+
+  const anneeNum = Number(annee);
+  const estPassee = !enTout && anneeNum < Number(ANNEE_COURANTE);
+  const avantPremiereCloture = !enTout && !exo && premierCloture !== null && anneeNum < premierCloture;
+  const peutCloturer = exercicesDispo && estPassee && !exo && !avantPremiereCloture
+    && (dernierCloture === null || anneeNum === dernierCloture + 1);
+  const clotureBloquee = exercicesDispo && estPassee && !exo && !avantPremiereCloture && !peutCloturer;
+  const peutRouvrir = exercicesDispo && exo && exo.annee === dernierCloture;
+
+  const parNature = {
+    cotisations: entreesAnnee.filter((o) => o.nature === "cotisation").reduce((s, o) => s + o.montant, 0),
+    droits: entreesAnnee.filter((o) => o.nature === "droit_adhesion").reduce((s, o) => s + o.montant, 0),
+    tombola: entreesAnnee.filter((o) => o.nature === "tombola").reduce((s, o) => s + o.montant, 0),
+    diverses: entreesAnnee.filter((o) => o.nature === "diverse").reduce((s, o) => s + o.montant, 0),
+  };
+
+  const parMode = {};
+  entreesAnnee.forEach((o) => { parMode[o.mode] = (parMode[o.mode] || 0) + o.montant; });
+
+  const periodes = [...new Set(opsAnnee.map((o) => String(o.date).slice(0, 7)))].sort().reverse();
+
+  const visibles = opsAnnee.filter((o) => {
     if (periode !== "toutes" && String(o.date).slice(0, 7) !== periode) return false;
     if (filtre === "entrees" && o.sens !== "entree") return false;
     if (filtre === "sorties" && o.sens !== "sortie") return false;
@@ -215,6 +278,63 @@ export default function ComptabilitePage() {
   // Totaux de la sélection courante
   const selE = visibles.filter((o) => o.sens === "entree").reduce((s, o) => s + o.montant, 0);
   const selS = visibles.filter((o) => o.sens === "sortie").reduce((s, o) => s + o.montant, 0);
+
+  function changerAnnee(a) {
+    setAnnee(a);
+    setPeriode("toutes");
+  }
+
+  /* ---------- Clôture ---------- */
+
+  async function ouvrirCloture() {
+    setModal("cloture");
+    setApercu(null);
+    setObservations("");
+    setErreurModal("");
+    // Les chiffres de la clôture viennent du serveur, pas de cet écran :
+    // ce sont eux qui seront figés.
+    const { data, error } = await supabase.rpc("bilan_exercice", {
+      p_org: params.organisation_id, p_annee: anneeNum,
+    });
+    if (error) setErreurModal(error.message);
+    else setApercu(data);
+  }
+
+  async function confirmerCloture() {
+    setEnvoi(true);
+    setErreurModal("");
+    const { data, error } = await supabase.rpc("cloturer_exercice", {
+      p_org: params.organisation_id,
+      p_annee: anneeNum,
+      p_observations: observations.trim() || null,
+    });
+    setEnvoi(false);
+    if (error) { setErreurModal(error.message); return; }
+    setModal(null);
+    genererBilanPDF(params, bilanDepuisRpc(data));
+    await charger();
+  }
+
+  function ouvrirReouverture() {
+    setModal("rouvrir");
+    setMotif("");
+    setErreurModal("");
+  }
+
+  async function confirmerReouverture() {
+    if (motif.trim().length < 5) { setErreurModal("Indiquez le motif de la réouverture."); return; }
+    setEnvoi(true);
+    setErreurModal("");
+    const { error } = await supabase.rpc("rouvrir_exercice", {
+      p_org: params.organisation_id, p_annee: anneeNum, p_motif: motif.trim(),
+    });
+    setEnvoi(false);
+    if (error) { setErreurModal(error.message); return; }
+    setModal(null);
+    await charger();
+  }
+
+  /* ---------- Export du livre ---------- */
 
   function exporterPDF() {
     const sigle = sansAccents(params.nom_mutuelle);
@@ -234,7 +354,7 @@ export default function ComptabilitePage() {
     if (denomination) doc.text(denomination, 20, 21);
     doc.setFontSize(13);
     doc.setFont("helvetica", "bold");
-    doc.text("LIVRE DE COMPTES", 20, 31);
+    doc.text("LIVRE DE COMPTES" + (enTout ? "" : " - EXERCICE " + annee), 20, 31);
 
     doc.setTextColor(26, 26, 23);
     doc.setFontSize(9);
@@ -242,30 +362,29 @@ export default function ComptabilitePage() {
     doc.text("Genere le " + new Date().toLocaleDateString("fr-FR"), 20, 45);
     if (periode !== "toutes") {
       doc.text("Periode : " + sansAccents(formatPeriode(periode)), 110, 45);
+    } else if (exo) {
+      doc.text("Exercice cloture le " + new Date(exo.cloture_le).toLocaleDateString("fr-FR"), 110, 45);
     }
 
     // Balance
     doc.setFillColor(245, 247, 250);
     doc.rect(15, 51, 180, 24, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
 
-    doc.setTextColor(46, 125, 50);
-    doc.text("ENTREES", 22, 59);
-    doc.setFontSize(12);
-    doc.text(montant(balance.entrees) + " F", 22, 68);
-
-    doc.setFontSize(8);
-    doc.setTextColor(211, 47, 47);
-    doc.text("SORTIES", 85, 59);
-    doc.setFontSize(12);
-    doc.text(montant(balance.sorties) + " F", 85, 68);
-
-    doc.setFontSize(8);
-    doc.setTextColor(13, 71, 161);
-    doc.text("SOLDE", 148, 59);
-    doc.setFontSize(12);
-    doc.text(montant(balance.solde) + " F", 148, 68);
+    const colonnes = enTout
+      ? [["ENTREES", entreesAff, [46, 125, 50]], ["SORTIES", sortiesAff, [211, 47, 47]],
+         ["SOLDE", soldeAff, [13, 71, 161]]]
+      : [["REPORT " + (anneeNum - 1), ouverture, [90, 90, 90]], ["ENTREES", entreesAff, [46, 125, 50]],
+         ["SORTIES", sortiesAff, [211, 47, 47]], [exo ? "SOLDE DE CLOTURE" : "SOLDE", soldeAff, [13, 71, 161]]];
+    const pas = 180 / colonnes.length;
+    colonnes.forEach(([lib, val, couleur], i) => {
+      const x = 21 + i * pas;
+      doc.setTextColor(...couleur);
+      doc.setFontSize(8);
+      doc.text(lib, x, 59);
+      doc.setFontSize(12);
+      doc.text(montant(val) + " F", x, 68);
+    });
 
     // En-tête du tableau
     doc.setFillColor(13, 71, 161);
@@ -282,8 +401,11 @@ export default function ComptabilitePage() {
     let y = 96;
     doc.setFont("helvetica", "normal");
 
-    visibles.slice(0, 34).forEach((o, i) => {
-      if (y > 268) return;
+    visibles.forEach((o, i) => {
+      if (y > 272) {
+        doc.addPage();
+        y = 20;
+      }
       if (i % 2 === 0) {
         doc.setFillColor(245, 247, 250);
         doc.rect(15, y - 4.5, 180, 7, "F");
@@ -306,18 +428,20 @@ export default function ComptabilitePage() {
       y += 7;
     });
 
-    doc.setFillColor(13, 71, 161);
-    doc.rect(0, 282, 210, 15, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(7.5);
-    doc.setFont("helvetica", "normal");
-    doc.text(
-      "Document genere par " + sigle + (localite ? " - " + localite : ""),
-      20, 290
-    );
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      doc.setFillColor(13, 71, 161);
+      doc.rect(0, 282, 210, 15, "F");
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(7.5);
+      doc.setFont("helvetica", "normal");
+      doc.text("Document genere par " + sigle + (localite ? " - " + localite : ""), 20, 290);
+      doc.text(p + " / " + pages, 185, 290);
+    }
 
     doc.save(
-      "livre-comptes-" + motCle(sigle) + "-" +
+      "livre-comptes-" + motCle(sigle) + "-" + (enTout ? "" : annee + "-") +
       new Date().toISOString().slice(0, 10) + ".pdf"
     );
   }
@@ -335,21 +459,141 @@ export default function ComptabilitePage() {
     <div className="cp-wrap">
       <style>{CSS}</style>
 
+      {/* ---- Choix de l'exercice ---- */}
+      <div className="cp-exo-barre">
+        <label className="cp-exo-label" htmlFor="cp-annee">Exercice</label>
+        <select
+          id="cp-annee" value={annee}
+          onChange={(e) => changerAnnee(e.target.value)}
+          className="cp-select cp-select-exo"
+        >
+          {annees.map((a) => (
+            <option key={a} value={a}>
+              {a}{a === ANNEE_COURANTE ? " (en cours)" : exoParAnnee[a] ? " (clôturé)" : ""}
+            </option>
+          ))}
+          <option value="tout">Tout l'historique</option>
+        </select>
+      </div>
+
+      {/* ---- État de l'exercice ---- */}
+      {exercicesDispo && !enTout && (
+        <>
+          {exo && (
+            <div className="cp-exo cp-exo-clos">
+              <Lock size={18} />
+              <div className="cp-exo-texte">
+                <strong>Exercice {annee} clôturé</strong>
+                <span>
+                  Le {new Date(exo.cloture_le).toLocaleDateString("fr-FR")} — chiffres figés.
+                  Solde de {montant(exo.solde_cloture)} F reporté sur {anneeNum + 1}.
+                </span>
+              </div>
+              <div className="cp-exo-actions">
+                <button className="cp-btn" onClick={() => genererBilanPDF(params, bilanDepuisExercice(exo))}>
+                  <FileText size={16} /> Bilan PDF
+                </button>
+                {peutRouvrir && (
+                  <button className="cp-btn-ghost cp-btn-texte" onClick={ouvrirReouverture}>
+                    <Unlock size={15} /> Rouvrir
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {exo && ecart !== 0 && (
+            <div className="cp-exo cp-exo-alerte">
+              <AlertTriangle size={18} />
+              <div className="cp-exo-texte">
+                <strong>Écart de {montant(Math.abs(ecart))} F depuis la clôture</strong>
+                <span>
+                  Des opérations de {annee} ont changé après la clôture. Les
+                  chiffres affichés restent ceux arrêtés à la clôture ; le journal
+                  ci-dessous montre la situation actuelle.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {peutCloturer && (
+            <div className="cp-exo cp-exo-a-clore">
+              <CalendarCheck size={18} />
+              <div className="cp-exo-texte">
+                <strong>L'exercice {annee} n'est pas encore clôturé</strong>
+                <span>
+                  La clôture fige les chiffres de {annee}, produit le bilan à
+                  présenter en assemblée et reporte le solde sur {anneeNum + 1}.
+                </span>
+              </div>
+              <div className="cp-exo-actions">
+                <button className="cp-btn" onClick={ouvrirCloture}>
+                  <Lock size={16} /> Clôturer {annee}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {clotureBloquee && (
+            <div className="cp-exo cp-exo-info">
+              <CalendarCheck size={18} />
+              <div className="cp-exo-texte">
+                <strong>Clôturez d'abord l'exercice {dernierCloture + 1}</strong>
+                <span>Les exercices se clôturent dans l'ordre, une année après l'autre.</span>
+              </div>
+            </div>
+          )}
+
+          {avantPremiereCloture && (
+            <div className="cp-exo cp-exo-info">
+              <Lock size={18} />
+              <div className="cp-exo-texte">
+                <strong>Antérieur à la première clôture ({premierCloture})</strong>
+                <span>
+                  Ces opérations sont comprises dans le solde d'ouverture de
+                  {" "}{premierCloture} et ne peuvent plus être modifiées.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {annee === ANNEE_COURANTE && (
+            <div className="cp-exo cp-exo-info">
+              <CalendarCheck size={18} />
+              <div className="cp-exo-texte">
+                <strong>Exercice {annee} en cours</strong>
+                <span>Il pourra être clôturé à partir du 1er janvier {anneeNum + 1}.</span>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
       {/* ---- Balance ---- */}
       <section className="cp-balance">
+        {!enTout && (
+          <article className="cp-bal cp-bal-report">
+            <span className="cp-bal-icon"><History size={19} /></span>
+            <div>
+              <div className="cp-bal-lab">Report de {anneeNum - 1}</div>
+              <div className="cp-bal-val">{montant(ouverture)} <em>FCFA</em></div>
+            </div>
+          </article>
+        )}
+
         <article className="cp-bal cp-bal-in">
           <span className="cp-bal-icon"><ArrowUpRight size={19} /></span>
           <div>
-            <div className="cp-bal-lab">Total des entrées</div>
-            <div className="cp-bal-val">{montant(balance.entrees)} <em>FCFA</em></div>
+            <div className="cp-bal-lab">{enTout ? "Total des entrées" : `Entrées ${annee}`}</div>
+            <div className="cp-bal-val">{montant(entreesAff)} <em>FCFA</em></div>
           </div>
         </article>
 
         <article className="cp-bal cp-bal-out">
           <span className="cp-bal-icon"><ArrowDownRight size={19} /></span>
           <div>
-            <div className="cp-bal-lab">Total des sorties</div>
-            <div className="cp-bal-val">{montant(balance.sorties)} <em>FCFA</em></div>
+            <div className="cp-bal-lab">{enTout ? "Total des sorties" : `Sorties ${annee}`}</div>
+            <div className="cp-bal-val">{montant(sortiesAff)} <em>FCFA</em></div>
           </div>
         </article>
 
@@ -357,16 +601,22 @@ export default function ComptabilitePage() {
           <div className="cp-bal-glow" />
           <span className="cp-bal-icon"><Wallet size={19} /></span>
           <div>
-            <div className="cp-bal-lab">Solde de la caisse</div>
-            <div className="cp-bal-val">{montant(balance.solde)} <em>FCFA</em></div>
+            <div className="cp-bal-lab">
+              {enTout || annee === ANNEE_COURANTE
+                ? "Solde de la caisse"
+                : exo || avantPremiereCloture ? `Solde au 31/12/${annee}` : `Solde provisoire au 31/12/${annee}`}
+            </div>
+            <div className="cp-bal-val">{montant(soldeAff)} <em>FCFA</em></div>
           </div>
         </article>
       </section>
 
       {/* ---- Origine des ressources (article 14) ---- */}
-      {balance.entrees > 0 && (
+      {totalE > 0 && (
         <section className="cp-card">
-          <h3 className="cp-card-titre">Origine des ressources</h3>
+          <h3 className="cp-card-titre">
+            Origine des ressources{enTout ? "" : ` — ${annee}`}
+          </h3>
           <ul className="cp-natures">
             <li className="cp-nature">
               <span className="cp-nature-icon"><Banknote size={16} /></span>
@@ -417,7 +667,7 @@ export default function ComptabilitePage() {
             {Object.entries(parMode)
               .sort(([, a], [, b]) => b - a)
               .map(([mode, total]) => {
-                const part = balance.entrees ? (total / balance.entrees) * 100 : 0;
+                const part = totalE ? (total / totalE) * 100 : 0;
                 return (
                   <li key={mode} className="cp-mode">
                     <span className="cp-mode-icon">
@@ -459,7 +709,7 @@ export default function ComptabilitePage() {
           onChange={(e) => setPeriode(e.target.value)}
           className="cp-select"
         >
-          <option value="toutes">Toutes les périodes</option>
+          <option value="toutes">{enTout ? "Toutes les périodes" : `Toute l'année ${annee}`}</option>
           {periodes.map((p) => (
             <option key={p} value={p}>{formatPeriode(p)}</option>
           ))}
@@ -528,8 +778,270 @@ export default function ComptabilitePage() {
           </ul>
         )}
       </section>
+
+      {/* ---- Fenêtre : clôture ---- */}
+      {modal === "cloture" && (
+        <div className="cp-modal-fond" onClick={() => !envoi && setModal(null)}>
+          <div className="cp-modal" onClick={(e) => e.stopPropagation()}>
+            <button className="cp-modal-fermer" onClick={() => setModal(null)} disabled={envoi}>
+              <X size={18} />
+            </button>
+            <h3 className="cp-modal-titre">Clôturer l'exercice {annee} ?</h3>
+
+            {!apercu && !erreurModal && (
+              <div className="cp-modal-attente"><Loader2 size={18} className="cp-spin" /> Calcul du bilan…</div>
+            )}
+
+            {apercu && (
+              <>
+                <table className="cp-bilan">
+                  <tbody>
+                    <tr className="cp-bilan-fort">
+                      <td>Solde d'ouverture (report de {anneeNum - 1})</td>
+                      <td>{montant(apercu.solde_ouverture)} F</td>
+                    </tr>
+                    <tr className="cp-bilan-sec"><td colSpan={2}>Entrées {annee}</td></tr>
+                    {LIGNES_ENTREES.map(([cle, lib]) => (
+                      <tr key={cle}><td>{lib}</td><td>{montant(apercu.entrees?.[cle])} F</td></tr>
+                    ))}
+                    <tr className="cp-bilan-total is-in">
+                      <td>Total des entrées</td><td>+ {montant(apercu.total_entrees)} F</td>
+                    </tr>
+                    <tr className="cp-bilan-sec"><td colSpan={2}>Sorties {annee}</td></tr>
+                    {LIGNES_SORTIES.map(([cle, lib]) => (
+                      <tr key={cle}><td>{lib}</td><td>{montant(apercu.sorties?.[cle])} F</td></tr>
+                    ))}
+                    <tr className="cp-bilan-total is-out">
+                      <td>Total des sorties</td><td>− {montant(apercu.total_sorties)} F</td>
+                    </tr>
+                    <tr className="cp-bilan-solde">
+                      <td>Solde de clôture, reporté sur {anneeNum + 1}</td>
+                      <td>{montant(apercu.solde_cloture)} F</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <label className="cp-modal-label" htmlFor="cp-obs">Observations (facultatif)</label>
+                <textarea
+                  id="cp-obs" className="cp-modal-zone" rows={2} value={observations}
+                  onChange={(e) => setObservations(e.target.value)}
+                  placeholder="Ex : arrêté en assemblée générale du 15 janvier"
+                />
+
+                <p className="cp-modal-note">
+                  Après la clôture, les opérations de {annee} ne pourront plus être
+                  saisies, modifiées ni supprimées. Les arriérés de {annee} payés plus
+                  tard resteront dus et seront comptés dans la caisse de l'année
+                  où ils sont encaissés. Le bilan PDF se télécharge aussitôt.
+                </p>
+              </>
+            )}
+
+            {erreurModal && <div className="cp-modal-erreur">{erreurModal}</div>}
+
+            <div className="cp-modal-pied">
+              <button className="cp-btn-ghost cp-btn-texte" onClick={() => setModal(null)} disabled={envoi}>
+                Annuler
+              </button>
+              <button className="cp-btn" onClick={confirmerCloture} disabled={envoi || !apercu}>
+                {envoi ? <><Loader2 size={16} className="cp-spin" /> Clôture…</> : <><Lock size={16} /> Clôturer {annee}</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---- Fenêtre : réouverture ---- */}
+      {modal === "rouvrir" && (
+        <div className="cp-modal-fond" onClick={() => !envoi && setModal(null)}>
+          <div className="cp-modal" onClick={(e) => e.stopPropagation()}>
+            <button className="cp-modal-fermer" onClick={() => setModal(null)} disabled={envoi}>
+              <X size={18} />
+            </button>
+            <h3 className="cp-modal-titre">Rouvrir l'exercice {annee} ?</h3>
+            <p className="cp-modal-note" style={{ marginTop: 0 }}>
+              Les chiffres de {annee} redeviennent modifiables, le temps de
+              corriger une erreur. Pensez à le clôturer de nouveau ensuite.
+              La réouverture et son motif sont inscrits au journal.
+            </p>
+            <label className="cp-modal-label" htmlFor="cp-motif">Motif</label>
+            <textarea
+              id="cp-motif" className="cp-modal-zone" rows={3} value={motif}
+              onChange={(e) => setMotif(e.target.value)}
+              placeholder="Ex : dépense de décembre saisie avec un mauvais montant"
+            />
+            {erreurModal && <div className="cp-modal-erreur">{erreurModal}</div>}
+            <div className="cp-modal-pied">
+              <button className="cp-btn-ghost cp-btn-texte" onClick={() => setModal(null)} disabled={envoi}>
+                Annuler
+              </button>
+              <button className="cp-btn cp-btn-danger" onClick={confirmerReouverture} disabled={envoi}>
+                {envoi ? <><Loader2 size={16} className="cp-spin" /> Réouverture…</> : <><Unlock size={16} /> Rouvrir {annee}</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+/* ---------------- Bilan de l'exercice (PDF) ---------------- */
+
+const LIGNES_ENTREES = [
+  ["cotisations", "Cotisations"],
+  ["droits", "Droits d'adhésion"],
+  ["tombola", "Tickets de tombola"],
+  ["diverses", "Dons, subventions et recettes diverses"],
+];
+
+const LIGNES_SORTIES = [
+  ["aides", "Aides sociales versées"],
+  ["lots", "Lots de tombola en espèces"],
+  ["depenses", "Dépenses de fonctionnement et de représentation"],
+];
+
+function bilanDepuisExercice(e) {
+  return {
+    annee: e.annee,
+    solde_ouverture: e.solde_ouverture,
+    entrees: e.detail?.entrees || {},
+    sorties: e.detail?.sorties || {},
+    total_entrees: e.total_entrees,
+    total_sorties: e.total_sorties,
+    solde_cloture: e.solde_cloture,
+    cloture_le: e.cloture_le,
+    observations: e.observations,
+  };
+}
+
+function bilanDepuisRpc(b) {
+  const c = b?.cloture || {};
+  return {
+    annee: b.annee,
+    solde_ouverture: Number(c.solde_ouverture ?? b.solde_ouverture),
+    entrees: c.detail?.entrees || b.entrees || {},
+    sorties: c.detail?.sorties || b.sorties || {},
+    total_entrees: Number(c.total_entrees ?? b.total_entrees),
+    total_sorties: Number(c.total_sorties ?? b.total_sorties),
+    solde_cloture: Number(c.solde_cloture ?? b.solde_cloture),
+    cloture_le: c.cloture_le || new Date().toISOString(),
+    observations: c.observations || null,
+  };
+}
+
+function genererBilanPDF(params, b) {
+  const sigle = sansAccents(params.nom_mutuelle);
+  const denomination = sansAccents(params.adresse || "");
+  const localite = sansAccents(params.localite || "");
+  const an = Number(b.annee);
+
+  const doc = new jsPDF();
+
+  doc.setFillColor(13, 71, 161);
+  doc.rect(0, 0, 210, 36, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(17);
+  doc.setFont("helvetica", "bold");
+  doc.text(sigle, 20, 14);
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  if (denomination) doc.text(denomination, 20, 21);
+  doc.setFontSize(13);
+  doc.setFont("helvetica", "bold");
+  doc.text("BILAN DE L'EXERCICE " + an, 20, 31);
+
+  doc.setTextColor(26, 26, 23);
+  doc.setFontSize(9.5);
+  doc.setFont("helvetica", "normal");
+  doc.text("Du 01/01/" + an + " au 31/12/" + an, 20, 46);
+  doc.text("Cloture le " + new Date(b.cloture_le).toLocaleDateString("fr-FR"), 130, 46);
+
+  let y = 58;
+  const ligne = (lib, val, { gras = false, fond = null, couleur = [26, 26, 23] } = {}) => {
+    if (fond) { doc.setFillColor(...fond); doc.rect(15, y - 5.5, 180, 8.5, "F"); }
+    doc.setFont("helvetica", gras ? "bold" : "normal");
+    doc.setTextColor(...couleur);
+    doc.text(sansAccents(lib), 20, y);
+    doc.text(val, 190, y, { align: "right" });
+    y += 8.5;
+  };
+  const titre = (t, couleur) => {
+    y += 3;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(...couleur);
+    doc.text(sansAccents(t), 20, y);
+    doc.setDrawColor(...couleur);
+    doc.line(20, y + 2, 190, y + 2);
+    doc.setFontSize(9.5);
+    y += 9;
+  };
+
+  ligne("Solde d'ouverture (report de l'exercice " + (an - 1) + ")",
+        montant(b.solde_ouverture) + " F", { gras: true, fond: [245, 247, 250] });
+
+  titre("RESSOURCES (ENTREES)", [46, 125, 50]);
+  LIGNES_ENTREES.forEach(([cle, lib]) => ligne(lib, montant(Number(b.entrees?.[cle] || 0)) + " F"));
+  ligne("Total des entrees", "+ " + montant(b.total_entrees) + " F",
+        { gras: true, fond: [232, 245, 233], couleur: [46, 125, 50] });
+
+  titre("EMPLOIS (SORTIES)", [211, 47, 47]);
+  LIGNES_SORTIES.forEach(([cle, lib]) => ligne(lib, montant(Number(b.sorties?.[cle] || 0)) + " F"));
+  ligne("Total des sorties", "- " + montant(b.total_sorties) + " F",
+        { gras: true, fond: [253, 236, 234], couleur: [211, 47, 47] });
+
+  y += 6;
+  doc.setFillColor(13, 71, 161);
+  doc.rect(15, y - 6.5, 180, 12, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.setTextColor(255, 255, 255);
+  doc.text("SOLDE DE CLOTURE au 31/12/" + an, 20, y + 1);
+  doc.text(montant(b.solde_cloture) + " F", 190, y + 1, { align: "right" });
+  y += 12;
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90, 90, 90);
+  doc.text(
+    montant(b.solde_ouverture) + " + " + montant(b.total_entrees) + " - " +
+    montant(b.total_sorties) + " = " + montant(b.solde_cloture) +
+    " F, reporte comme solde d'ouverture de l'exercice " + (an + 1) + ".",
+    20, y
+  );
+  y += 10;
+
+  if (b.observations) {
+    doc.setTextColor(26, 26, 23);
+    doc.setFont("helvetica", "bold");
+    doc.text("Observations", 20, y);
+    doc.setFont("helvetica", "normal");
+    const lignes = doc.splitTextToSize(sansAccents(b.observations), 170);
+    doc.text(lignes, 20, y + 6);
+    y += 8 + lignes.length * 5;
+  }
+
+  // Signatures
+  y = Math.max(y + 14, 230);
+  doc.setTextColor(26, 26, 23);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9.5);
+  doc.text("Le Tresorier", 35, y);
+  doc.text("Le President", 140, y);
+  doc.setDrawColor(180, 180, 180);
+  doc.line(25, y + 22, 85, y + 22);
+  doc.line(130, y + 22, 190, y + 22);
+
+  doc.setFillColor(13, 71, 161);
+  doc.rect(0, 282, 210, 15, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(7.5);
+  doc.setFont("helvetica", "normal");
+  doc.text("Document genere par " + sigle + (localite ? " - " + localite : "") +
+           " - chiffres figes a la cloture", 20, 290);
+
+  doc.save("bilan-" + an + "-" + motCle(sigle) + ".pdf");
 }
 
 /* ---------------- Utilitaires ---------------- */
@@ -777,5 +1289,72 @@ const CSS = `
 }
 .cp-skel-lg{ height:110px; }
 @keyframes cpShim{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
+/* ---- Exercice ---- */
+.cp-exo-barre{ display:flex; align-items:center; gap:${S.md}px; flex-wrap:wrap; }
+.cp-exo-label{ font-size:13px; font-weight:700; color:${C.textMuted}; text-transform:uppercase; letter-spacing:.06em; }
+.cp-select-exo{ font-weight:700; color:${C.text}; min-width:180px; }
+.cp-exo{
+  display:flex; align-items:center; gap:${S.md}px; flex-wrap:wrap;
+  border-radius:${R.lg}px; padding:${S.md}px ${S.lg}px; border:1px solid ${C.border};
+}
+.cp-exo > svg{ flex-shrink:0; }
+.cp-exo-texte{ display:flex; flex-direction:column; gap:2px; flex:1; min-width:220px; }
+.cp-exo-texte strong{ font-size:14.5px; color:${C.text}; }
+.cp-exo-texte span{ font-size:13px; color:${C.textMuted}; line-height:1.5; }
+.cp-exo-actions{ display:flex; gap:${S.sm}px; flex-wrap:wrap; }
+.cp-exo-clos{ background:${PALETTE.blue50}; border-color:${PALETTE.blue100}; color:${C.primary}; }
+.cp-exo-a-clore{ background:${C.warningSoft}; border-color:${C.warning}44; color:${C.warning}; }
+.cp-exo-alerte{ background:${C.dangerSoft}; border-color:${C.danger}33; color:${C.danger}; }
+.cp-exo-info{ background:${C.surface}; color:${C.textSubtle}; }
+.cp-bal-report .cp-bal-icon{ background:${PALETTE.grey200}; color:${C.textMuted}; }
+.cp-bal-report .cp-bal-val{ color:${C.textMuted}; }
+.cp-btn-texte{ padding:11px 15px; gap:7px; align-items:center; font-family:inherit; font-size:14px; font-weight:600; }
+.cp-btn:disabled, .cp-btn-ghost:disabled{ opacity:.6; cursor:not-allowed; }
+.cp-btn-danger{ background:${C.danger}; }
+.cp-btn-danger:hover{ background:${C.danger}; filter:brightness(.92); }
+.cp-spin{ animation:cpSpin 1s linear infinite; }
+@keyframes cpSpin{ to{ transform:rotate(360deg); } }
+
+/* ---- Fenêtres ---- */
+.cp-modal-fond{
+  position:fixed; inset:0; z-index:1000; background:rgba(15,23,42,.5);
+  display:flex; align-items:center; justify-content:center; padding:${S.lg}px;
+}
+.cp-modal{
+  position:relative; width:100%; max-width:520px; max-height:90vh; overflow:auto;
+  background:${C.surface}; border-radius:${R.xl}px; padding:${S.xl}px; box-shadow:${SHADOW.md};
+}
+.cp-modal-fermer{
+  position:absolute; top:14px; right:14px; background:none; border:none;
+  color:${C.textSubtle}; cursor:pointer; display:flex; padding:4px;
+}
+.cp-modal-titre{ font-size:18px; font-weight:700; margin:0 0 ${S.lg}px; padding-right:30px; }
+.cp-modal-attente{ display:flex; align-items:center; gap:8px; color:${C.textSubtle}; font-size:14px; padding:${S.lg}px 0; }
+.cp-bilan{ width:100%; border-collapse:collapse; font-size:13.5px; margin-bottom:${S.lg}px; }
+.cp-bilan td{ padding:7px 4px; border-bottom:1px solid ${C.border}; }
+.cp-bilan td:last-child{ text-align:right; white-space:nowrap; font-family:'JetBrains Mono',monospace; font-size:13px; }
+.cp-bilan-sec td{
+  padding-top:${S.md}px; border-bottom:none; font-size:11.5px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.06em; color:${C.textSubtle};
+}
+.cp-bilan-fort td{ font-weight:700; background:${C.bg}; }
+.cp-bilan-total td{ font-weight:700; }
+.cp-bilan-total.is-in td{ color:${C.success}; }
+.cp-bilan-total.is-out td{ color:${C.danger}; }
+.cp-bilan-solde td{ font-weight:700; background:${C.primary}; color:#fff; border-bottom:none; padding:10px 8px; }
+.cp-modal-label{ display:block; font-size:13px; font-weight:600; color:${C.textMuted}; margin-bottom:6px; }
+.cp-modal-zone{
+  width:100%; box-sizing:border-box; padding:10px 12px; resize:vertical;
+  border:1.5px solid ${C.border}; border-radius:${R.md}px; font-family:inherit; font-size:14px;
+  color:${C.text}; background:${C.surface}; outline:none;
+}
+.cp-modal-zone:focus{ border-color:${C.primary}; box-shadow:${SHADOW.focus}; }
+.cp-modal-note{ font-size:12.5px; color:${C.textSubtle}; line-height:1.55; margin:${S.md}px 0 0; }
+.cp-modal-erreur{
+  margin-top:${S.md}px; background:${C.dangerSoft}; color:${C.danger};
+  border-radius:${R.md}px; padding:10px 12px; font-size:13.5px; line-height:1.5;
+}
+.cp-modal-pied{ display:flex; justify-content:flex-end; gap:${S.sm}px; margin-top:${S.lg}px; flex-wrap:wrap; }
+
 *:focus-visible{ outline:2px solid ${C.primary}; outline-offset:2px; }
 `;

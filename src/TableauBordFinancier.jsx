@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   TrendingUp, Wallet, Users, AlertTriangle, HandHeart,
-  Gift, RefreshCw, CheckCircle2, ArrowUpRight, Target,
+  Gift, RefreshCw, CheckCircle2, ArrowUpRight, Target, Eye,
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -17,7 +17,7 @@ import {
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 export default function TableauBordFinancier() {
-  const { params } = useParametrage();
+  const { params, recharger } = useParametrage();
   const [stats, setStats] = useState(null);
   const [statsCoop, setStatsCoop] = useState(null);
   const [statsBlocs, setStatsBlocs] = useState({});
@@ -499,6 +499,11 @@ export default function TableauBordFinancier() {
       </section>
       )}
 
+      {/* ---- Transparence : ce que les membres voient de la caisse ---- */}
+      {stats && (
+        <SectionTransparence params={params} recharger={recharger} />
+      )}
+
       {/* ---- Retardataires ---- */}
       {aBloc(BLOCS.RETARDATAIRES) && stats?.retardataires?.length > 0 && (
         <section className="card">
@@ -547,6 +552,75 @@ export default function TableauBordFinancier() {
         </section>
       )}
     </div>
+  );
+}
+
+/* ---------------- Transparence envers les membres ---------------- */
+
+// Chaque interrupteur correspond à une colonne de « parametrage ». Les
+// membres ne voient que des totaux, calculés par situation_caisse() —
+// jamais le détail par personne.
+const INDICATEURS_TRANSPARENCE = [
+  { cle: "transparence_encaisse", label: "Montants encaissés", detail: "Mois en cours et année" },
+  { cle: "transparence_collecte", label: "Taux de collecte", detail: "Membres à jour sur le total" },
+  { cle: "transparence_solde", label: "Solde de la caisse", detail: "Cotisations moins aides versées" },
+  { cle: "transparence_aides", label: "Aides versées", detail: "Total, sans les bénéficiaires" },
+];
+
+function SectionTransparence({ params, recharger }) {
+  const [enCours, setEnCours] = useState(null);
+  const [erreur, setErreur] = useState("");
+  const avecSolde = Number(params.montant_cotisation ?? 0) > 0;
+  const liste = INDICATEURS_TRANSPARENCE.filter((i) => avecSolde || i.cle !== "transparence_solde");
+  const nbActifs = liste.filter((i) => params[i.cle]).length;
+
+  async function basculer(cle) {
+    setEnCours(cle);
+    setErreur("");
+    const { error } = await supabase
+      .from("parametrage")
+      .update({ [cle]: !params[cle] })
+      .eq("organisation_id", params.organisation_id);
+    if (error) setErreur(error.message);
+    else await recharger();
+    setEnCours(null);
+  }
+
+  return (
+    <section className="card">
+      <header className="card-head">
+        <div>
+          <h3 className="card-title"><Eye size={17} /> Visible par les membres</h3>
+          <p className="card-sub">
+            {nbActifs === 0
+              ? "Rien n'est partagé pour l'instant. Choisissez les chiffres que les membres verront dans leur espace."
+              : `${nbActifs} chiffre${nbActifs > 1 ? "s" : ""} affiché${nbActifs > 1 ? "s" : ""} dans l'espace membre. Uniquement des totaux, jamais le détail par personne.`}
+          </p>
+        </div>
+      </header>
+
+      <ul className="tr-liste">
+        {liste.map((i) => {
+          const actif = !!params[i.cle];
+          return (
+            <li key={i.cle} className="tr-ligne">
+              <div className="tr-texte">
+                <div className="tr-label">{i.label}</div>
+                <div className="tr-detail">{i.detail}</div>
+              </div>
+              <button
+                type="button" role="switch" aria-checked={actif} aria-label={i.label}
+                className={`tr-switch ${actif ? "is-on" : ""}`}
+                onClick={() => basculer(i.cle)} disabled={enCours !== null}
+              >
+                <span />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {erreur && <div className="tr-erreur">{erreur}</div>}
+    </section>
   );
 }
 
@@ -737,6 +811,29 @@ const CSS = `
   font-size:11.5px; font-weight:600; padding:5px 11px;
   border-radius:${R.pill}px; flex-shrink:0; white-space:nowrap;
 }
+
+/* ---- Transparence ---- */
+.tr-liste{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+.tr-ligne{
+  display:flex; align-items:center; justify-content:space-between; gap:${S.md}px;
+  padding:${S.md}px 0; border-top:1px solid ${C.border};
+}
+.tr-ligne:first-child{ border-top:none; padding-top:0; }
+.tr-label{ font-size:14px; font-weight:600; }
+.tr-detail{ font-size:12.5px; color:${C.textSubtle}; margin-top:2px; }
+.tr-switch{
+  position:relative; width:46px; height:26px; flex-shrink:0; cursor:pointer;
+  border:none; border-radius:${R.pill}px; background:${PALETTE.grey300};
+  transition:background .18s ease; padding:0;
+}
+.tr-switch span{
+  position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:#fff; box-shadow:${SHADOW.xs}; transition:transform .18s ease;
+}
+.tr-switch.is-on{ background:${C.success}; }
+.tr-switch.is-on span{ transform:translateX(20px); }
+.tr-switch:disabled{ opacity:.6; cursor:wait; }
+.tr-erreur{ font-size:13px; color:${C.danger}; margin-top:${S.sm}px; }
 
 /* ---- Alerte ---- */
 .alert-box{

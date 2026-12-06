@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import CarteMembreModal from "./CarteMembreModal";
+import CarteCaisseOrganisation from "./CarteCaisseOrganisation";
 import {
   useParametrage, moduleActif, collecteActive, construireMatricule, LOGO_DEFAUT,
   mesOrganisationsMembre, changerOrganisationActive,
@@ -521,6 +522,12 @@ export default function MembreDashboard({ membre, onPage, onSignOut }) {
             <ChevronRight size={18} className="md-cta-arrow" />
           </button>
         )}
+
+        {/* ---- Situation de la caisse (si le Bureau l'a rendue visible) ---- */}
+        <CarteCaisseOrganisation
+          organisationId={membre.organisation_id}
+          nomOrganisation={params.sigle || params.nom_mutuelle}
+        />
 
         {/* ---- Accès rapides ---- */}
         <h2 className="md-section-title">Accès rapides</h2>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Plus, X, Loader2, AlertCircle, CheckCircle2, Trash2, Pencil,
-  Wallet, Upload, Image as ImageIcon, Phone, ShieldCheck,
+  Wallet, Upload, Image as ImageIcon, Phone, ShieldCheck, Lock,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
@@ -29,16 +29,24 @@ export default function MoyensPaiementPage() {
   const [suppression, setSuppression] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [message, setMessage] = useState(null);
+  // Seuls le Président et le Trésorier général modifient où part l'argent
+  // (voir peut_gerer_paiements en base). Les autres voient, sans modifier.
+  const [peutGerer, setPeutGerer] = useState(false);
 
   async function charger() {
-    const { data, error } = await supabase
-      .from("moyens_paiement")
-      .select("*")
-      .eq("organisation_id", params.organisation_id)
-      .order("ordre");
+    const [{ data, error }, droits] = await Promise.all([
+      supabase
+        .from("moyens_paiement")
+        .select("*")
+        .eq("organisation_id", params.organisation_id)
+        .order("ordre"),
+      supabase.rpc("peut_gerer_paiements", { p_org: params.organisation_id }),
+    ]);
 
     if (error) setMessage({ type: "err", texte: error.message });
     setMoyens(data || []);
+    // Script SQL pas encore exécuté : on laisse faire, la base décidera.
+    setPeutGerer(droits.error ? true : Boolean(droits.data));
     setLoading(false);
   }
 
@@ -117,13 +125,26 @@ export default function MoyensPaiementPage() {
         </span>
       </div>
 
-      <SectionWave organisationId={params.organisation_id} />
+      {!peutGerer && (
+        <div className="mp-lecture-seule">
+          <Lock size={16} />
+          <span>
+            <strong>Consultation seulement.</strong> Pour protéger l'argent des{" "}
+            {mot("membres").toLowerCase()}, seuls le Président et le Trésorier général
+            peuvent ajouter, modifier ou retirer un moyen de paiement.
+          </span>
+        </div>
+      )}
 
-      <div className="mp-tools">
-        <button className="mp-btn" onClick={() => setCreation(true)}>
-          <Plus size={17} /> Ajouter un moyen de paiement
-        </button>
-      </div>
+      <SectionWave organisationId={params.organisation_id} peutGerer={peutGerer} />
+
+      {peutGerer && (
+        <div className="mp-tools">
+          <button className="mp-btn" onClick={() => setCreation(true)}>
+            <Plus size={17} /> Ajouter un moyen de paiement
+          </button>
+        </div>
+      )}
 
       {moyens.length === 0 ? (
         <div className="mp-vide">
@@ -160,19 +181,25 @@ export default function MoyensPaiementPage() {
                 </div>
               </div>
 
-              <div className="mp-ligne-actions">
-                <button
-                  className={`mp-toggle ${m.actif ? "" : "is-off"}`}
-                  onClick={() => basculerActif(m)}
-                  disabled={enCours}
-                >
+              {peutGerer ? (
+                <div className="mp-ligne-actions">
+                  <button
+                    className={`mp-toggle ${m.actif ? "" : "is-off"}`}
+                    onClick={() => basculerActif(m)}
+                    disabled={enCours}
+                  >
+                    {m.actif ? "Actif" : "Désactivé"}
+                  </button>
+                  <button onClick={() => setEdition(m)} title="Modifier"><Pencil size={14} /></button>
+                  <button className="is-danger" onClick={() => setSuppression(m)} title="Retirer">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ) : (
+                <span className={`mp-toggle ${m.actif ? "" : "is-off"}`} style={{ cursor: "default" }}>
                   {m.actif ? "Actif" : "Désactivé"}
-                </button>
-                <button onClick={() => setEdition(m)} title="Modifier"><Pencil size={14} /></button>
-                <button className="is-danger" onClick={() => setSuppression(m)} title="Retirer">
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -213,7 +240,7 @@ export default function MoyensPaiementPage() {
 
 /* ---------------- Intégration Wave Business (automatique) ---------------- */
 
-function SectionWave({ organisationId }) {
+function SectionWave({ organisationId, peutGerer = true }) {
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [edition, setEdition] = useState(false);
@@ -291,7 +318,7 @@ function SectionWave({ organisationId }) {
               : "Non configuré : sans ça, les membres n'ont accès qu'à la déclaration manuelle ci-dessous."}
           </div>
         </div>
-        {config?.actif ? (
+        {!peutGerer ? null : config?.actif ? (
           <button className="mp-wave-lien mp-wave-lien-danger" onClick={desactiver} disabled={enCours}>
             Désactiver
           </button>
@@ -640,6 +667,14 @@ const CSS = `
   font-size:13px; color:${C.textMuted}; line-height:1.55;
 }
 
+.mp-lecture-seule{
+  display:flex; align-items:flex-start; gap:9px;
+  background:${C.warningSoft}; border:1px solid ${C.warning}44;
+  border-radius:${R.md}px; padding:10px 15px;
+  font-size:12.5px; color:${C.textMuted}; line-height:1.5;
+}
+.mp-lecture-seule svg{ color:${C.warning}; flex-shrink:0; margin-top:1px; }
+.mp-lecture-seule strong{ color:${C.text}; }
 .mp-securite{
   display:flex; align-items:flex-start; gap:9px;
   background:#ECFDF5; border:1px solid #A7F3D0;

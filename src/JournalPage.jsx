@@ -21,6 +21,8 @@ const LIBELLES = {
   compte_google_rattache: "Compte Google rattaché à une fiche",
   exercice_cloture: "Exercice clôturé",
   exercice_rouvert: "Exercice rouvert",
+  integration_wave_modifiee: "Configuration Wave Business modifiée",
+  integration_wave_desactivee: "Wave Business désactivé",
 };
 
 export default function JournalPage() {

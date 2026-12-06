@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Save, Loader2, CheckCircle2, AlertCircle, Building2, Receipt,
   Gift, ShieldAlert, Target, RotateCcw, Info, Image as ImageIcon,
-  Upload, Trash2, Blocks, Check, ShieldCheck,
+  Upload, Trash2, Blocks, Check, ShieldCheck, BellRing, DatabaseZap,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import {
   useParametrage, PARAMS_DEFAUT, LOGO_DEFAUT, MODULES, moduleActif, rafraichirIdentite,
 } from "./useParametrage";
 import { consigner, EVENEMENTS } from "./journal";
+import SauvegardeDonnees from "./SauvegardeDonnees";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const BUCKET_LOGOS = "logos-organisations";
@@ -471,6 +472,45 @@ export default function ParametragePage() {
         </div>
       </Section>
 
+      {/* ---- Rappels de cotisation ----
+          Affiché seulement une fois rappels_cotisation.sql exécuté : sans les
+          colonnes en base, l'enregistrement échouerait. */}
+      {"rappels_actifs" in initial && (
+        <Section Icon={BellRing} titre="Rappels de cotisation"
+          aide="Envoyés automatiquement chaque matin : 7 jours avant l'échéance, la veille, le jour même, puis chaque semaine de retard (12 semaines au plus). Un seul message par membre et par jour, qui récapitule tout ce qu'il doit.">
+          <div className="pm-modules">
+            <button
+              className={`pm-module ${params.rappels_actifs ? "is-on" : ""}`}
+              onClick={() => maj("rappels_actifs", !params.rappels_actifs)}
+              aria-pressed={!!params.rappels_actifs}
+            >
+              <span className="pm-case">{params.rappels_actifs && <Check size={14} />}</span>
+              <span className="pm-module-text">
+                <strong>Rappels automatiques</strong>
+                <em>Notification dans l'espace membre et sur le téléphone.</em>
+              </span>
+            </button>
+            <button
+              className={`pm-module ${params.rappels_actifs && params.rappels_email ? "is-on" : ""}`}
+              onClick={() => params.rappels_actifs && maj("rappels_email", !params.rappels_email)}
+              aria-pressed={!!(params.rappels_actifs && params.rappels_email)}
+              disabled={!params.rappels_actifs}
+              style={!params.rappels_actifs ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+            >
+              <span className="pm-case">{params.rappels_actifs && params.rappels_email && <Check size={14} />}</span>
+              <span className="pm-module-text">
+                <strong>Aussi par e-mail</strong>
+                <em>Pour les membres dont la fiche porte une adresse e-mail.</em>
+              </span>
+            </button>
+          </div>
+          <span className="pm-aide">
+            Pas de rappel pendant que le Bureau vérifie un paiement déclaré, ni pour un
+            membre sorti. Une cotisation exceptionnelle n'est pas relancée après son échéance.
+          </span>
+        </Section>
+      )}
+
       {/* ---- Conditions d'accès aux prestations ---- */}
       <Section Icon={ShieldCheck} titre="Accès aux prestations"
         aide="Ces règles déterminent à partir de quand un membre peut déposer une demande d'aide, et ce qu'il doit avoir réglé.">
@@ -636,6 +676,12 @@ export default function ParametragePage() {
           </div>
         </Section>
       )}
+
+      {/* ---- Sauvegarde ---- */}
+      <Section Icon={DatabaseZap} titre="Sauvegarde des données"
+        aide="Indépendante des réglages ci-dessus : rien à enregistrer.">
+        <SauvegardeDonnees organisationId={orgId} sigle={params.nom_mutuelle} />
+      </Section>
     </div>
   );
 }

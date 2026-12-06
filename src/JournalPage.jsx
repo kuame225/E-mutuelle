@@ -23,6 +23,7 @@ const LIBELLES = {
   exercice_rouvert: "Exercice rouvert",
   integration_wave_modifiee: "Configuration Wave Business modifiée",
   integration_wave_desactivee: "Wave Business désactivé",
+  sauvegarde_exportee: "Sauvegarde des données téléchargée",
 };
 
 export default function JournalPage() {

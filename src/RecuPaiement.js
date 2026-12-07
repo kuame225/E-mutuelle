@@ -1,164 +1,236 @@
 import { jsPDF } from "jspdf";
 import { supabase } from "./supabaseClient";
-import { PARAMS_DEFAUT } from "./useParametrage";
+import { PARAMS_DEFAUT, LOGO_DEFAUT, construireMatricule } from "./useParametrage";
 
-// La fonction est asynchrone : elle lit l'identité de l'organisation avant de
-// composer le reçu. Les appels existants (sans await) restent valables, le
-// fichier étant simplement enregistré une fraction de seconde plus tard.
+/**
+ * Reçu de paiement — modèle Babamoo.
+ *
+ * Mise en page A4 :
+ *  - liseré de pagne Babamoo en tête et en pied (dessiné en vectoriel) ;
+ *  - en-tête avec le logo et l'identité de l'organisation ;
+ *  - carte du montant payé avec un tampon « SOLDÉ » ou « PARTIEL » ;
+ *  - deux blocs « Membre » et « Paiement » ;
+ *  - récapitulatif de la cotisation avec barre de progression ;
+ *  - pied avec coordonnées, mention légale et horodatage.
+ *
+ * La fonction est asynchrone : elle lit l'identité de l'organisation et
+ * charge son logo avant de composer le reçu. Les appels existants (sans
+ * await) restent valables, le fichier étant simplement enregistré une
+ * fraction de seconde plus tard.
+ */
+
+// Couleurs (RVB)
+const BLEU = [13, 71, 161];        // bleu Babamoo (#0D47A1)
+const NUIT = [0, 24, 96];          // pagne : fond
+const CYAN = [34, 181, 232];       // pagne : cercles
+const VIOLET = [106, 43, 224];     // pagne : losanges
+const ROI = [0, 72, 224];          // pagne : points
+const BLANC = [255, 255, 255];
+const ENCRE = [17, 24, 39];
+const GRIS = [107, 114, 128];
+const GRIS_CLAIR = [229, 231, 235];
+const FOND = [244, 246, 251];
+const VERT = [22, 163, 74];
+const ORANGE = [217, 119, 6];
+
 export async function genererRecu({ membre, cotisation, paiement, params }) {
   const org = params || (await lireParametrage());
+  const logo = await chargerImage(org.logo_url || LOGO_DEFAUT)
+    || (org.logo_url ? await chargerImage(LOGO_DEFAUT) : null);
 
-  const sigle = sansAccents(org.nom_mutuelle || PARAMS_DEFAUT.nom_mutuelle);
-  const denomination = sansAccents(org.adresse || "");
-  const localite = sansAccents(org.localite || "");
-  const contact = sansAccents(org.contact || "");
+  const sigle = propre(org.nom_mutuelle || PARAMS_DEFAUT.nom_mutuelle);
+  const denomination = propre(org.adresse || "");
+  const localite = propre(org.localite || "");
+  const contact = propre(org.contact || "");
+  let matricule = "";
+  try { matricule = construireMatricule(org, membre) || ""; } catch { matricule = ""; }
 
-  const doc = new jsPDF();
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = 210;
+  const M = 16;                       // marge
 
-  // ---- En-tête ----
-  doc.setFillColor(11, 79, 74);
-  doc.rect(0, 0, 210, 45, "F");
+  // ---------------- Liseré de tête ----------------
+  lisere(doc, 0, 0, W, 9);
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(16);
-  doc.setFont("helvetica", "bold");
-  doc.text(sigle, 20, 20);
-
-  doc.setFontSize(9.5);
-  doc.setFont("helvetica", "normal");
-  if (denomination) doc.text(denomination, 20, 28);
-
-  doc.setFontSize(22);
-  doc.setFont("helvetica", "bold");
-  doc.text("RECU DE PAIEMENT", 20, 40);
-
-  // ---- Bandeau info ----
-  doc.setFillColor(247, 243, 232);
-  doc.rect(0, 45, 210, 20, "F");
-  doc.setTextColor(11, 79, 74);
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "bold");
-  doc.text("N° " + paiement.id.slice(0, 8).toUpperCase(), 20, 56);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(26, 26, 23);
-  doc.text(
-    "Date : " + new Date(paiement.created_at).toLocaleDateString("fr-FR"),
-    110, 56
-  );
-
-  // ---- Bloc membre ----
-  doc.setDrawColor(11, 79, 74);
-  doc.setLineWidth(0.3);
-  doc.rect(15, 72, 85, 55);
-  doc.setTextColor(11, 79, 74);
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text("MEMBRE", 20, 81);
-  doc.setDrawColor(212, 118, 44);
-  doc.setLineWidth(0.8);
-  doc.line(20, 83, 60, 83);
-  doc.setTextColor(26, 26, 23);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.text(sansAccents(membre.nom), 20, 92);
-  doc.setFontSize(9);
-  doc.text(sansAccents(membre.poste || ""), 20, 100);
-  doc.text(sansAccents(membre.service || ""), 20, 107);
-  doc.text("Tel : " + (membre.telephone || ""), 20, 114);
-  doc.text(
-    "Membre depuis : " + (membre.date_adhesion
-      ? new Date(membre.date_adhesion).toLocaleDateString("fr-FR")
-      : "—"),
-    20, 121
-  );
-
-  // ---- Bloc paiement ----
-  doc.setDrawColor(11, 79, 74);
-  doc.setLineWidth(0.3);
-  doc.rect(110, 72, 85, 55);
-  doc.setTextColor(11, 79, 74);
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text("DETAILS DU PAIEMENT", 115, 81);
-  doc.setDrawColor(212, 118, 44);
-  doc.setLineWidth(0.8);
-  doc.line(115, 83, 175, 83);
-  doc.setTextColor(26, 26, 23);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  // Cotisation exceptionnelle : on affiche son motif (tronqué sur une
-  // ligne pour rester dans le cadre) au lieu du code technique EXC-…
-  if (cotisation.type === "exceptionnelle") {
-    const motif = sansAccents(cotisation.motif || "Cotisation exceptionnelle");
-    const lignes = doc.splitTextToSize("Motif : " + motif, 78);
-    doc.text(lignes.length > 1 ? lignes[0].replace(/\s*\S{0,2}$/, "") + "..." : lignes[0], 115, 92);
+  // ---------------- En-tête ----------------
+  const yTete = 18;
+  if (logo) {
+    carre(doc, M, yTete, 24, 24, 4, BLANC, GRIS_CLAIR);
+    try { doc.addImage(logo.data, logo.format, M + 2, yTete + 2, 20, 20, undefined, "FAST"); } catch { /* logo illisible : on garde le cadre */ }
   } else {
-    doc.text("Periode : " + formatPeriode(cotisation.periode), 115, 92);
+    carre(doc, M, yTete, 24, 24, 4, BLEU);
+    texte(doc, initiales(sigle), M + 12, yTete + 15, { taille: 12, gras: true, couleur: BLANC, align: "center" });
   }
-  doc.text("Mode : " + formatMode(paiement.mode_paiement), 115, 100);
-  doc.text("Ref : " + (paiement.reference_transaction || "—"), 115, 107);
-
-  // ---- Montant ----
-  doc.setFillColor(11, 79, 74);
-  doc.roundedRect(15, 140, 180, 35, 4, 4, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(11);
-  doc.setFont("helvetica", "normal");
-  doc.text("Montant paye", 20, 153);
-  doc.setFontSize(22);
-  doc.setFont("helvetica", "bold");
-  doc.text(formaterMontant(paiement.montant) + " FCFA", 20, 168);
-
-  // ---- Solde ----
-  doc.setFillColor(247, 243, 232);
-  doc.rect(15, 185, 180, 30, "F");
-  doc.setDrawColor(11, 79, 74);
-  doc.setLineWidth(0.3);
-  doc.rect(15, 185, 180, 30);
-  doc.setTextColor(26, 26, 23);
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  const reste = cotisation.montant_du - cotisation.montant_paye;
-  const libelleDu = cotisation.type === "exceptionnelle" ? "Cotisation exceptionnelle" : "Cotisation due";
-  doc.text(libelleDu + " : " + formaterMontant(cotisation.montant_du) + " FCFA", 20, 197);
-  doc.text("Total paye : " + formaterMontant(cotisation.montant_paye) + " FCFA", 20, 205);
-  doc.setFont("helvetica", "bold");
-  if (reste <= 0) {
-    doc.setTextColor(46, 139, 124);
-    doc.text("Cotisation entierement reglee", 110, 201);
-  } else {
-    doc.setTextColor(212, 118, 44);
-    doc.text("Reste : " + formaterMontant(reste) + " FCFA", 110, 201);
+  texte(doc, sigle, M + 30, yTete + 9, { taille: 15, gras: true, couleur: ENCRE, largeurMax: 88 });
+  if (denomination) {
+    const l = doc.splitTextToSize(denomination, 88).slice(0, 2);
+    texte(doc, l, M + 30, yTete + 15, { taille: 8.5, couleur: GRIS });
   }
 
-  // ---- Coordonnées de la mutuelle ----
-  if (localite || contact) {
-    doc.setTextColor(120, 120, 118);
-    doc.setFontSize(8.5);
-    doc.setFont("helvetica", "normal");
-    const coordonnees = [localite, contact].filter(Boolean).join("  -  ");
-    doc.text(coordonnees, 20, 226);
+  // Titre et numéro, à droite
+  texte(doc, "REÇU DE PAIEMENT", W - M, yTete + 8, { taille: 16, gras: true, couleur: BLEU, align: "right" });
+  const numero = "N° " + String(paiement.id || "").slice(0, 8).toUpperCase();
+  doc.setFont("helvetica", "bold"); doc.setFontSize(9.5);
+  const lNum = doc.getTextWidth(numero) + 10;
+  carre(doc, W - M - lNum, yTete + 12, lNum, 8, 4, FOND, GRIS_CLAIR);
+  texte(doc, numero, W - M - lNum / 2, yTete + 17.4, { taille: 9.5, gras: true, couleur: ENCRE, align: "center" });
+  texte(doc, "Émis le " + dateLongue(paiement.created_at), W - M, yTete + 27, { taille: 8.5, couleur: GRIS, align: "right" });
+
+  // ---------------- Carte du montant ----------------
+  const yMontant = 54;
+  const reste = Number(cotisation.montant_du || 0) - Number(cotisation.montant_paye || 0);
+  const solde = reste <= 0;
+  carre(doc, M, yMontant, W - 2 * M, 38, 5, BLEU);
+  // motif discret dans la carte : quelques anneaux de pagne à droite
+  doc.setLineWidth(1.6);
+  [[W - M - 10, yMontant + 12, 8], [W - M - 6, yMontant + 31, 4]].forEach(([x, y, r]) => {
+    doc.setDrawColor(40, 98, 186); doc.circle(x, y, r, "S");
+    doc.setDrawColor(30, 86, 176); doc.circle(x, y, r * 0.45, "S");
+  });
+  texte(doc, "Montant payé", M + 9, yMontant + 11, { taille: 10, couleur: [198, 216, 245] });
+  texte(doc, formaterMontant(paiement.montant) + " FCFA", M + 9, yMontant + 25, { taille: 26, gras: true, couleur: BLANC });
+  texte(doc, libelleObjet(cotisation), M + 9, yMontant + 32.5, { taille: 9, couleur: [198, 216, 245], largeurMax: 110 });
+  tampon(doc, W - M - 40, yMontant + 19, solde ? "SOLDÉ" : "PARTIEL", solde ? VERT : ORANGE);
+
+  // ---------------- Blocs Membre / Paiement ----------------
+  const yBlocs = 102;
+  const lBloc = (W - 2 * M - 8) / 2;
+  bloc(doc, M, yBlocs, lBloc, "MEMBRE", [
+    ["Nom", propre(membre.nom)],
+    matricule && ["Matricule", propre(matricule)],
+    membre.poste && ["Fonction", propre(membre.poste)],
+    membre.service && ["Service", propre(membre.service)],
+    membre.telephone && ["Téléphone", propre(membre.telephone)],
+    ["Membre depuis", membre.date_adhesion ? dateCourte(membre.date_adhesion) : "—"],
+  ].filter(Boolean));
+  bloc(doc, M + lBloc + 8, yBlocs, lBloc, "PAIEMENT", [
+    cotisation.type === "exceptionnelle"
+      ? ["Motif", propre(cotisation.motif || "Cotisation exceptionnelle")]
+      : ["Période", formatPeriode(cotisation.periode)],
+    ["Mode", formatMode(paiement.mode_paiement)],
+    ["Référence", propre(paiement.reference_transaction || "—")],
+    ["Date", dateCourte(paiement.created_at) + " à " + heure(paiement.created_at)],
+  ]);
+
+  // ---------------- Récapitulatif ----------------
+  const yRecap = 166;
+  const du = Number(cotisation.montant_du || 0);
+  const paye = Number(cotisation.montant_paye || 0);
+  carre(doc, M, yRecap, W - 2 * M, 44, 4, FOND, GRIS_CLAIR);
+  texte(doc, "RÉCAPITULATIF", M + 8, yRecap + 9, { taille: 8.5, gras: true, couleur: BLEU });
+  const colonnes = [
+    [cotisation.type === "exceptionnelle" ? "Montant demandé" : "Cotisation due", formaterMontant(du) + " FCFA", ENCRE],
+    ["Total payé", formaterMontant(paye) + " FCFA", ENCRE],
+    [solde ? "Reste à payer" : "Reste à payer", solde ? "0 FCFA" : formaterMontant(reste) + " FCFA", solde ? VERT : ORANGE],
+  ];
+  const lCol = (W - 2 * M - 16) / 3;
+  colonnes.forEach(([lib, val, coul], i) => {
+    const x = M + 8 + i * lCol;
+    texte(doc, lib, x, yRecap + 18, { taille: 8.5, couleur: GRIS });
+    texte(doc, val, x, yRecap + 25, { taille: 12, gras: true, couleur: coul });
+  });
+  // barre de progression
+  const lBarre = W - 2 * M - 16;
+  const part = du > 0 ? Math.max(0, Math.min(1, paye / du)) : 1;
+  carre(doc, M + 8, yRecap + 32, lBarre, 3.2, 1.6, GRIS_CLAIR);
+  if (part > 0) carre(doc, M + 8, yRecap + 32, Math.max(3.2, lBarre * part), 3.2, 1.6, solde ? VERT : BLEU);
+  texte(doc, solde ? "Cotisation entièrement réglée" : Math.round(part * 100) + " % réglés",
+    M + 8, yRecap + 40.5, { taille: 8.5, gras: true, couleur: solde ? VERT : ORANGE });
+
+  // ---------------- Coordonnées ----------------
+  const coordonnees = [localite, contact].filter(Boolean).join("   ·   ");
+  if (coordonnees) {
+    texte(doc, coordonnees, W / 2, 222, { taille: 8.5, couleur: GRIS, align: "center" });
   }
 
-  // ---- Pied ----
-  doc.setFillColor(11, 79, 74);
-  doc.rect(0, 270, 210, 27, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.text(
-    "Recu genere automatiquement par " + sigle + " - document sans valeur fiscale.",
-    20, 280
-  );
-  doc.text(
-    "Genere le " + new Date().toLocaleDateString("fr-FR") +
-      " a " + new Date().toLocaleTimeString("fr-FR"),
-    20, 287
-  );
+  // ---------------- Merci ----------------
+  texte(doc, "Merci pour votre contribution.", W / 2, 236, { taille: 11, gras: true, couleur: BLEU, align: "center" });
+  texte(doc, "Conservez ce reçu : il fait foi de votre paiement auprès du Bureau.", W / 2, 242, { taille: 8.5, couleur: GRIS, align: "center" });
 
-  doc.save(
-    "recu-" + motCle(sigle) + "-" + motCle(membre.nom) + "-" + cotisation.periode + ".pdf"
-  );
+  // ---------------- Pied ----------------
+  doc.setDrawColor(...GRIS_CLAIR); doc.setLineWidth(0.3); doc.line(M, 262, W - M, 262);
+  texte(doc, "Reçu généré automatiquement par Babamoo pour " + sigle + " — document sans valeur fiscale.",
+    M, 269, { taille: 7.5, couleur: GRIS, largeurMax: W - 2 * M });
+  texte(doc, "Édité le " + dateCourte(new Date()) + " à " + heure(new Date()), M, 274, { taille: 7.5, couleur: GRIS });
+  lisere(doc, 0, 285, W, 12);
+
+  doc.save("recu-" + motCle(sigle) + "-" + motCle(membre.nom) + "-" + motCle(cotisation.periode || "") + ".pdf");
+}
+
+/* ---------------- Dessin ---------------- */
+
+// Lisière de pagne Babamoo : fond nuit, liseré blanc, anneaux cyan,
+// losanges violets — mêmes motifs que pagne.jsx.
+function lisere(doc, x, y, w, h) {
+  doc.setFillColor(...NUIT); doc.rect(x, y, w, h, "F");
+  const b = h * 0.07;
+  doc.setFillColor(...BLANC); doc.rect(x, y, w, b, "F"); doc.rect(x, y + h - b, w, b, "F");
+  const pas = h * 2, cy = y + h / 2;
+  for (let t = x; t < x + w; t += pas) {
+    // anneau cyan + point blanc
+    doc.setDrawColor(...CYAN); doc.setLineWidth(h * 0.1);
+    doc.circle(t + h * 0.5, cy, h * 0.27, "S");
+    doc.setFillColor(...BLANC); doc.circle(t + h * 0.5, cy, h * 0.093, "F");
+    // losange violet + point blanc
+    const lx = t + h * 1.5, r = h * 0.285;
+    doc.setFillColor(...VIOLET);
+    doc.lines([[r, r], [-r, r], [-r, -r], [r, -r]], lx, cy - r, [1, 1], "F", true);
+    doc.setFillColor(...BLANC); doc.circle(lx, cy, h * 0.07, "F");
+    // petits points bleu roi
+    doc.setFillColor(...ROI);
+    doc.circle(t + h, y + h * 0.2, h * 0.05, "F");
+    doc.circle(t + h, y + h * 0.8, h * 0.05, "F");
+  }
+}
+
+function carre(doc, x, y, w, h, r, fond, bord) {
+  if (fond) doc.setFillColor(...fond);
+  if (bord) { doc.setDrawColor(...bord); doc.setLineWidth(0.3); }
+  doc.roundedRect(x, y, w, h, r, r, fond && bord ? "FD" : fond ? "F" : "S");
+}
+
+function texte(doc, t, x, y, { taille = 10, gras = false, couleur = ENCRE, align = "left", largeurMax } = {}) {
+  doc.setFont("helvetica", gras ? "bold" : "normal");
+  doc.setFontSize(taille);
+  doc.setTextColor(...couleur);
+  let contenu = t;
+  if (largeurMax && typeof t === "string" && doc.getTextWidth(t) > largeurMax) {
+    contenu = t;
+    while (contenu.length > 1 && doc.getTextWidth(contenu + "…") > largeurMax) contenu = contenu.slice(0, -1);
+    contenu = contenu.trimEnd() + "…";
+  }
+  doc.text(contenu, x, y, { align });
+}
+
+function bloc(doc, x, y, w, titre, lignes) {
+  const h = 54;
+  carre(doc, x, y, w, h, 4, BLANC, GRIS_CLAIR);
+  doc.setFillColor(...BLEU); doc.roundedRect(x, y, 2.2, h, 1.1, 1.1, "F");
+  texte(doc, titre, x + 8, y + 9, { taille: 8.5, gras: true, couleur: BLEU });
+  lignes.slice(0, 6).forEach(([lib, val], i) => {
+    const ly = y + 17 + i * 6.4;
+    texte(doc, lib, x + 8, ly, { taille: 8, couleur: GRIS });
+    texte(doc, String(val), x + 33, ly, { taille: 8.8, gras: i === 0, couleur: ENCRE, largeurMax: w - 38 });
+  });
+}
+
+// Tampon incliné « SOLDÉ » / « PARTIEL »
+function tampon(doc, cx, cy, mot, couleur) {
+  const w = 34, h = 13, a = -12 * Math.PI / 180;
+  const cos = Math.cos(a), sin = Math.sin(a);
+  const pt = (dx, dy) => [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+  const coins = [pt(-w / 2, -h / 2), pt(w / 2, -h / 2), pt(w / 2, h / 2), pt(-w / 2, h / 2)];
+  doc.setFillColor(...BLANC);
+  const segs = coins.slice(1).map((c, i) => [c[0] - coins[i][0], c[1] - coins[i][1]]);
+  doc.lines(segs, coins[0][0], coins[0][1], [1, 1], "F", true);
+  doc.setDrawColor(...couleur); doc.setLineWidth(0.9);
+  doc.lines(segs, coins[0][0], coins[0][1], [1, 1], "S", true);
+  const int = [pt(-w / 2 + 1.6, -h / 2 + 1.6), pt(w / 2 - 1.6, -h / 2 + 1.6), pt(w / 2 - 1.6, h / 2 - 1.6), pt(-w / 2 + 1.6, h / 2 - 1.6)];
+  doc.setLineWidth(0.35);
+  doc.lines(int.slice(1).map((c, i) => [c[0] - int[i][0], c[1] - int[i][1]]), int[0][0], int[0][1], [1, 1], "S", true);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(mot.length > 5 ? 12 : 14); doc.setTextColor(...couleur);
+  const [tx, ty] = pt(0, 2);
+  doc.text(mot, tx, ty, { align: "center", angle: 12 });
 }
 
 /* ---------------- Utilitaires ---------------- */
@@ -172,42 +244,89 @@ async function lireParametrage() {
   }
 }
 
-// jsPDF en police standard ne rend pas les accents : on les retire à l'export
-function sansAccents(texte) {
-  return String(texte || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+// Charge une image en data URL pour l'intégrer au PDF (2,5 s au plus).
+async function chargerImage(url) {
+  if (!url) return null;
+  try {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const minuteur = setTimeout(() => ctrl && ctrl.abort(), 2500);
+    const rep = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    clearTimeout(minuteur);
+    if (!rep.ok) return null;
+    const blob = await rep.blob();
+    const data = await new Promise((ok, ko) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(fr.result);
+      fr.onerror = ko;
+      fr.readAsDataURL(blob);
+    });
+    const format = /png/i.test(blob.type) ? "PNG" : /jpe?g/i.test(blob.type) ? "JPEG" : /webp/i.test(blob.type) ? "WEBP" : "PNG";
+    return { data, format };
+  } catch {
+    return null;
+  }
 }
 
-function motCle(texte) {
-  return sansAccents(texte)
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .toLowerCase();
+// Les polices standard du PDF couvrent les accents français ; on remplace
+// seulement les espaces insécables et les caractères hors de leur jeu.
+function propre(texteBrut) {
+  return String(texteBrut || "")
+    .replace(/[   ]/g, " ")
+    .replace(/[^\u0000-ÿ–—‘’“”•…€Œœ]/g, "");
 }
+
+function motCle(t) {
+  return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+}
+
+function initiales(t) {
+  return String(t || "?").split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 3).join("").toUpperCase();
+}
+
+function libelleObjet(cotisation) {
+  return cotisation.type === "exceptionnelle"
+    ? "Cotisation exceptionnelle — " + propre(cotisation.motif || "")
+    : "Cotisation de " + formatPeriode(cotisation.periode);
+}
+
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 function formatPeriode(periode) {
-  const mois = [
-    "Janvier", "Fevrier", "Mars", "Avril", "Mai", "Juin",
-    "Juillet", "Aout", "Septembre", "Octobre", "Novembre", "Decembre",
-  ];
-  const parts = String(periode).split("-");
-  const index = parseInt(parts[1], 10) - 1;
-  return mois[index] ? mois[index] + " " + parts[0] : String(periode);
+  const parts = String(periode || "").split("-");
+  const i = parseInt(parts[1], 10) - 1;
+  return MOIS[i] ? MOIS[i].charAt(0).toUpperCase() + MOIS[i].slice(1) + " " + parts[0] : propre(periode);
+}
+
+function dateCourte(d) {
+  const x = new Date(d);
+  return isNaN(x) ? "—" : [x.getDate(), x.getMonth() + 1].map((n) => String(n).padStart(2, "0")).join("/") + "/" + x.getFullYear();
+}
+
+function dateLongue(d) {
+  const x = new Date(d);
+  return isNaN(x) ? "—" : x.getDate() + " " + MOIS[x.getMonth()] + " " + x.getFullYear();
+}
+
+function heure(d) {
+  const x = new Date(d);
+  return isNaN(x) ? "" : String(x.getHours()).padStart(2, "0") + " h " + String(x.getMinutes()).padStart(2, "0");
 }
 
 function formaterMontant(montant) {
-  return (montant || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return Math.round(Number(montant) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
 function formatMode(mode) {
   const map = {
-    cash: "Especes",
-    especes: "Especes",
+    cash: "Espèces",
+    especes: "Espèces",
     orange_money: "Orange Money",
     mtn_money: "MTN Mobile Money",
     moov_money: "Moov Money",
     wave: "Wave",
     virement: "Virement",
-    prelevement: "Prelevement sur interessements",
+    prelevement: "Prélèvement sur intéressements",
   };
-  return map[mode] || mode;
+  return map[mode] || propre(mode || "—");
 }

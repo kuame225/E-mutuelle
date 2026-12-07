@@ -14,6 +14,8 @@ import WelcomeScreen from "./WelcomeScreen";
 import LandingPage from "./LandingPage";
 import InscriptionOrganisationScreen, { lireInscriptionGoogleEnAttente } from "./InscriptionOrganisationScreen";
 import DonPubliqueScreen from "./DonPubliqueScreen";
+import VerificationRecu from "./VerificationRecu";
+import MesRecus from "./MesRecus";
 import LoginScreen from "./LoginScreen";
 import AdhesionFlow from "./AdhesionFlow";
 
@@ -312,6 +314,14 @@ function Shell() {
   const donSlug = new URLSearchParams(window.location.search).get("don");
   if (donSlug) {
     return <DonPubliqueScreen slug={donSlug} />;
+  }
+
+  // Vérification publique d'un reçu (QR code imprimé sur chaque reçu) —
+  // même principe : un paramètre d'URL (?recu=CODE), affiché avant tout
+  // le reste, avec ou sans session.
+  const parametresUrl = new URLSearchParams(window.location.search);
+  if (parametresUrl.has("recu")) {
+    return <VerificationRecu jeton={parametresUrl.get("recu") || ""} />;
   }
 
   // L'écran de démarrage s'efface dès que la session est connue, plutôt
@@ -684,6 +694,12 @@ function Shell() {
             {page === "calendrier_membre" && (
               <PageMembre onBack={() => setPage("accueil")}>
                 <MembreCalendrier membre={membre} />
+              </PageMembre>
+            )}
+
+            {page === "recus_membre" && (
+              <PageMembre onBack={() => setPage("accueil")}>
+                <MesRecus membre={membre} />
               </PageMembre>
             )}
 

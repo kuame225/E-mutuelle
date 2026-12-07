@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import QRCode from "qrcode";
 import { supabase } from "./supabaseClient";
 import { PARAMS_DEFAUT, LOGO_DEFAUT, construireMatricule } from "./useParametrage";
 
@@ -12,6 +13,18 @@ import { PARAMS_DEFAUT, LOGO_DEFAUT, construireMatricule } from "./useParametrag
  *  - deux blocs « Membre » et « Paiement » ;
  *  - récapitulatif de la cotisation avec barre de progression ;
  *  - pied avec coordonnées, mention légale et horodatage.
+ *
+ * Traçabilité (script recus_tracabilite.sql) :
+ *  - chaque paiement confirmé porte un numéro officiel, par organisation
+ *    et par année (ex. 2026-00042), attribué par la base ;
+ *  - un QR code renvoie vers la page publique de vérification
+ *    (?recu=CODE) ; le code est aussi imprimé en clair ;
+ *  - chaque impression est consignée : la première est l'« Original »,
+ *    les suivantes des « Duplicata » numérotés ;
+ *  - le récapitulatif reprend le total payé À LA DATE de ce paiement :
+ *    un ancien reçu partiel reste partiel, même réimprimé après le solde.
+ *  Sans connexion, ou tant que le script n'est pas exécuté, le reçu est
+ *  produit comme avant (numéro court, sans QR code).
  *
  * La fonction est asynchrone : elle lit l'identité de l'organisation et
  * charge son logo avant de composer le reçu. Les appels existants (sans
@@ -34,6 +47,13 @@ const VERT = [22, 163, 74];
 const ORANGE = [217, 119, 6];
 
 export async function genererRecu({ membre, cotisation, paiement, params }) {
+  const officiel = await obtenirRecuOfficiel(paiement, cotisation);
+  if (officiel && officiel.cumul_paye != null) {
+    cotisation = { ...cotisation, montant_paye: Number(officiel.cumul_paye) };
+  }
+  const lienVerification = officiel ? adresseVerification(officiel.jeton) : null;
+  const qr = lienVerification ? await dessinerQr(lienVerification) : null;
+
   const org = params || (await lireParametrage());
   const logo = await chargerImage(org.logo_url || LOGO_DEFAUT)
     || (org.logo_url ? await chargerImage(LOGO_DEFAUT) : null);
@@ -69,12 +89,17 @@ export async function genererRecu({ membre, cotisation, paiement, params }) {
 
   // Titre et numéro, à droite
   texte(doc, "REÇU DE PAIEMENT", W - M, yTete + 8, { taille: 16, gras: true, couleur: BLEU, align: "right" });
-  const numero = "N° " + String(paiement.id || "").slice(0, 8).toUpperCase();
+  const numero = "N° " + (officiel ? officiel.numero : String(paiement.id || "").slice(0, 8).toUpperCase());
   doc.setFont("helvetica", "bold"); doc.setFontSize(9.5);
   const lNum = doc.getTextWidth(numero) + 10;
   carre(doc, W - M - lNum, yTete + 12, lNum, 8, 4, FOND, GRIS_CLAIR);
   texte(doc, numero, W - M - lNum / 2, yTete + 17.4, { taille: 9.5, gras: true, couleur: ENCRE, align: "center" });
   texte(doc, "Émis le " + dateLongue(paiement.created_at), W - M, yTete + 27, { taille: 8.5, couleur: GRIS, align: "right" });
+  if (officiel) {
+    const duplicata = Number(officiel.edition) > 1;
+    texte(doc, duplicata ? "Duplicata — édition n° " + officiel.edition : "Original",
+      W - M, yTete + 32, { taille: 7.5, gras: true, couleur: duplicata ? ORANGE : VERT, align: "right" });
+  }
 
   // ---------------- Carte du montant ----------------
   const yMontant = 54;
@@ -137,24 +162,48 @@ export async function genererRecu({ membre, cotisation, paiement, params }) {
   texte(doc, solde ? "Cotisation entièrement réglée" : Math.round(part * 100) + " % réglés",
     M + 8, yRecap + 40.5, { taille: 8.5, gras: true, couleur: solde ? VERT : ORANGE });
 
-  // ---------------- Coordonnées ----------------
   const coordonnees = [localite, contact].filter(Boolean).join("   ·   ");
-  if (coordonnees) {
-    texte(doc, coordonnees, W / 2, 222, { taille: 8.5, couleur: GRIS, align: "center" });
+  let yLigne = 262;
+
+  if (qr) {
+    // ---------------- Vérification ----------------
+    const yV = 215;
+    carre(doc, M, yV, W - 2 * M, 33, 4, BLANC, GRIS_CLAIR);
+    doc.setFillColor(...BLEU); doc.roundedRect(M, yV, 2.2, 33, 1.1, 1.1, "F");
+    try { doc.addImage(qr, "PNG", M + 7, yV + 3.5, 26, 26, undefined, "FAST"); } catch { /* QR illisible */ }
+    const xT = M + 40;
+    texte(doc, "VÉRIFIER L'AUTHENTICITÉ", xT, yV + 9, { taille: 8.5, gras: true, couleur: BLEU });
+    texte(doc, "Scannez ce QR code avec un téléphone, ou ouvrez la page", xT, yV + 15,
+      { taille: 8.3, couleur: GRIS, largeurMax: W - M - xT - 6 });
+    texte(doc, hote(lienVerification) + "/?recu=  puis saisissez ce code :", xT, yV + 19.6,
+      { taille: 8.3, couleur: GRIS, largeurMax: W - M - xT - 6 });
+    doc.setFont("courier", "bold"); doc.setFontSize(11.5); doc.setTextColor(...ENCRE);
+    doc.text(codeLisible(officiel.jeton), xT, yV + 27.5);
+
+    texte(doc, "Merci pour votre contribution.", W / 2, 255, { taille: 11, gras: true, couleur: BLEU, align: "center" });
+    if (coordonnees) texte(doc, coordonnees, W / 2, 260.5, { taille: 8.2, couleur: GRIS, align: "center" });
+    yLigne = 264;
+  } else {
+    // ---------------- Coordonnées ----------------
+    if (coordonnees) {
+      texte(doc, coordonnees, W / 2, 222, { taille: 8.5, couleur: GRIS, align: "center" });
+    }
+
+    // ---------------- Merci ----------------
+    texte(doc, "Merci pour votre contribution.", W / 2, 236, { taille: 11, gras: true, couleur: BLEU, align: "center" });
+    texte(doc, "Conservez ce reçu : il fait foi de votre paiement auprès du Bureau.", W / 2, 242, { taille: 8.5, couleur: GRIS, align: "center" });
   }
 
-  // ---------------- Merci ----------------
-  texte(doc, "Merci pour votre contribution.", W / 2, 236, { taille: 11, gras: true, couleur: BLEU, align: "center" });
-  texte(doc, "Conservez ce reçu : il fait foi de votre paiement auprès du Bureau.", W / 2, 242, { taille: 8.5, couleur: GRIS, align: "center" });
-
   // ---------------- Pied ----------------
-  doc.setDrawColor(...GRIS_CLAIR); doc.setLineWidth(0.3); doc.line(M, 262, W - M, 262);
+  doc.setDrawColor(...GRIS_CLAIR); doc.setLineWidth(0.3); doc.line(M, yLigne, W - M, yLigne);
   texte(doc, "Reçu généré automatiquement par Babamoo pour " + sigle + " — document sans valeur fiscale.",
-    M, 269, { taille: 7.5, couleur: GRIS, largeurMax: W - 2 * M });
-  texte(doc, "Édité le " + dateCourte(new Date()) + " à " + heure(new Date()), M, 274, { taille: 7.5, couleur: GRIS });
+    M, yLigne + 6.5, { taille: 7.5, couleur: GRIS, largeurMax: W - 2 * M });
+  texte(doc, "Édité le " + dateCourte(new Date()) + " à " + heure(new Date())
+    + (officiel ? "   ·   Reçu n° " + officiel.numero : ""), M, yLigne + 11.5, { taille: 7.5, couleur: GRIS });
   lisere(doc, 0, 285, W, 12);
 
-  doc.save("recu-" + motCle(sigle) + "-" + motCle(membre.nom) + "-" + motCle(cotisation.periode || "") + ".pdf");
+  doc.save("recu-" + motCle(sigle) + "-" + (officiel ? officiel.numero + "-" : "")
+    + motCle(membre.nom) + "-" + motCle(cotisation.periode || "") + ".pdf");
 }
 
 /* ---------------- Dessin ---------------- */
@@ -231,6 +280,51 @@ function tampon(doc, cx, cy, mot, couleur) {
   doc.setFont("helvetica", "bold"); doc.setFontSize(mot.length > 5 ? 12 : 14); doc.setTextColor(...couleur);
   const [tx, ty] = pt(0, 2);
   doc.text(mot, tx, ty, { align: "center", angle: 12 });
+}
+
+/* ---------------- Traçabilité ---------------- */
+
+// Numéro officiel, code de vérification et rang d'édition, fournis par la
+// base. Renvoie null hors connexion ou si le script SQL n'est pas encore
+// exécuté : le reçu est alors produit comme avant.
+async function obtenirRecuOfficiel(paiement, cotisation) {
+  try {
+    const { data, error } = await supabase.rpc("obtenir_recu", {
+      p_paiement: paiement && paiement.id ? paiement.id : null,
+      p_cotisation: cotisation && cotisation.id ? cotisation.id : null,
+      p_montant: paiement && paiement.montant != null ? Number(paiement.montant) : null,
+    });
+    if (error || !data) return null;
+    const r = Array.isArray(data) ? data[0] : data;
+    return r && r.numero && r.jeton ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+export function adresseVerification(jeton) {
+  const base = typeof window !== "undefined" && window.location ? window.location.origin : "https://baamo.pages.dev";
+  return base + "/?recu=" + encodeURIComponent(jeton);
+}
+
+// 20 caractères lus par groupes de 5 : 65F40-FE836-5448B-ABD9B
+export function codeLisible(jeton) {
+  return String(jeton || "").replace(/(.{5})(?=.)/g, "$1-");
+}
+
+function hote(url) {
+  try { return new URL(url).host; } catch { return "baamo.pages.dev"; }
+}
+
+async function dessinerQr(texteQr) {
+  try {
+    return await QRCode.toDataURL(texteQr, {
+      errorCorrectionLevel: "M", margin: 0, width: 360,
+      color: { dark: "#001860ff", light: "#ffffffff" },
+    });
+  } catch {
+    return null;
+  }
 }
 
 /* ---------------- Utilitaires ---------------- */

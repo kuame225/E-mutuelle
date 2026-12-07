@@ -1,79 +1,83 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
-import { C, PALETTE } from "./theme";
-
-// Nom de la plateforme, défini dans .env
-const NOM_PLATEFORME = import.meta.env.VITE_NOM_PLATEFORME || "";
+import { LOGO_DEFAUT } from "./useParametrage";
 
 /**
  * Écran de démarrage.
  *
- * Il n'est pas affiché pendant une durée fixe mais le temps du chargement
- * réel : dès que l'application est prête, il s'efface. Une durée minimale
- * évite un clignotement lorsque tout est déjà en cache.
+ * Il reproduit à l'identique l'écran qu'Android affiche à l'ouverture de
+ * l'application installée (couleur de fond et icône du manifeste, même
+ * taille, même position) : on passe de l'un à l'autre sans rien voir
+ * changer. Le même visuel est aussi posé dans index.html, pour couvrir
+ * le temps de chargement du code avant que React ne démarre.
  *
- * L'écran est composé à partir du logo et du nom de l'organisation : aucune
- * image à fournir par le Bureau, et un rendu toujours bien cadré quel que
- * soit le format d'écran.
+ * Il ne reste pas affiché pendant une durée fixe mais le temps du
+ * chargement réel. À la sortie, la page suivante est affichée tout de
+ * suite en dessous, et un voile identique à l'écran de démarrage s'efface
+ * par-dessus : plus d'écran blanc entre le démarrage et la page d'accueil.
  */
-export default function SplashScreen({ onDone, pret = true, dureeMin = 700 }) {
-  const { params } = useParametrage();
+
+// Doit rester identique à background_color dans vite.config.js et à
+// la couleur de #demarrage dans index.html.
+export const COULEUR_DEMARRAGE = "#0D47A1";
+// Même icône que celle du manifeste (écran de démarrage d'Android).
+const ICONE = "/icons/icon-512.png";
+const TAILLE_ICONE = "width:62vw;max-width:256px;height:auto;display:block;";
+
+export default function SplashScreen({ onDone, pret = true, dureeMin = 400 }) {
   const [minEcoule, setMinEcoule] = useState(false);
-  const [sortie, setSortie] = useState(false);
 
   // onDone est souvent une fonction anonyme, recréée à chaque rendu du parent.
-  // La conserver dans une référence évite que l'effet ne se relance et
-  // n'annule son propre minuteur.
+  // La conserver dans une référence évite que l'effet ne se relance.
   const onDoneRef = useRef(onDone);
   useEffect(() => { onDoneRef.current = onDone; });
+  const fini = useRef(false);
 
-  const logo = params.logo_url || LOGO_DEFAUT;
-  const sigle = params.nom_mutuelle;
+  // Le logo de la page d'accueil est chargé pendant le démarrage, pour
+  // qu'il soit déjà là quand elle s'affiche.
+  useEffect(() => {
+    const img = new Image();
+    img.src = LOGO_DEFAUT;
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setMinEcoule(true), dureeMin);
     return () => clearTimeout(t);
   }, [dureeMin]);
 
-  // Dépendances volontairement limitées à « pret » et « minEcoule » :
-  // y ajouter « sortie » relancerait l'effet dès sa mise à jour, dont le
-  // nettoyage annulerait le minuteur — et l'application ne démarrerait jamais.
   useEffect(() => {
-    if (!pret || !minEcoule) return;
+    if (!pret || !minEcoule || fini.current) return;
+    fini.current = true;
 
-    setSortie(true);
-    const t = setTimeout(() => {
-      if (onDoneRef.current) onDoneRef.current();
-    }, 380);
+    // Voile posé hors de React : il survit au démontage de ce composant
+    // et s'efface par-dessus la page qui vient de s'afficher. Aucun
+    // nettoyage ici, volontairement : annuler ces minuteurs au démontage
+    // laisserait le voile bloqué à l'écran.
+    const voile = document.createElement("div");
+    voile.setAttribute("aria-hidden", "true");
+    voile.style.cssText =
+      "position:fixed;inset:0;z-index:500;display:flex;align-items:center;" +
+      "justify-content:center;pointer-events:none;opacity:1;" +
+      `background:${COULEUR_DEMARRAGE};transition:opacity .35s ease;`;
+    const img = document.createElement("img");
+    img.src = ICONE;
+    img.alt = "";
+    img.style.cssText = TAILLE_ICONE;
+    voile.appendChild(img);
+    document.body.appendChild(voile);
 
-    return () => clearTimeout(t);
+    if (onDoneRef.current) onDoneRef.current();
+
+    // Un court délai laisse à la page suivante le temps de se dessiner
+    // sous le voile avant qu'il ne s'efface.
+    setTimeout(() => { voile.style.opacity = "0"; }, 120);
+    setTimeout(() => { voile.remove(); }, 600);
   }, [pret, minEcoule]);
 
   return (
-    <div className={`sp-shell ${sortie ? "is-out" : ""}`}>
+    <div className="sp-shell">
       <style>{CSS}</style>
-
-      <div className="sp-halo sp-halo-1" />
-      <div className="sp-halo sp-halo-2" />
-
-      <div className="sp-contenu">
-        <div className="sp-logo-cadre">
-          <img
-            src={logo}
-            alt=""
-            className="sp-logo"
-            onError={(e) => { e.currentTarget.src = LOGO_DEFAUT; }}
-          />
-        </div>
-
-        {sigle && <div className="sp-sigle">{sigle}</div>}
-
-        <div className="sp-barre"><span /></div>
-      </div>
-
-      {NOM_PLATEFORME && (
-        <div className="sp-plateforme">{NOM_PLATEFORME}</div>
-      )}
+      <img src={ICONE} alt="" className="sp-icone" />
+      <div className="sp-barre"><span /></div>
     </div>
   );
 }
@@ -81,72 +85,35 @@ export default function SplashScreen({ onDone, pret = true, dureeMin = 700 }) {
 const CSS = `
 .sp-shell{
   position:fixed; inset:0; z-index:500; overflow:hidden;
-  background:linear-gradient(165deg, ${PALETTE.blue800} 0%, ${PALETTE.blue900} 100%);
-  display:flex; flex-direction:column; align-items:center; justify-content:center;
-  font-family:'Inter','Poppins',system-ui,sans-serif;
-  transition:opacity .36s ease;
-}
-.sp-shell.is-out{ opacity:0; pointer-events:none; }
-
-.sp-halo{ position:absolute; border-radius:50%; }
-.sp-halo-1{
-  width:340px; height:340px; right:-110px; top:-120px;
-  background:rgba(255,255,255,.06);
-}
-.sp-halo-2{
-  width:260px; height:260px; left:-90px; bottom:-80px;
-  background:rgba(255,255,255,.05);
-}
-
-.sp-contenu{
-  position:relative; z-index:1;
-  display:flex; flex-direction:column; align-items:center;
-  padding:0 28px; max-width:340px; text-align:center;
-  animation:spIn .5s cubic-bezier(.4,0,.2,1);
-}
-
-.sp-logo-cadre{
-  width:104px; height:104px; border-radius:26px;
-  background:#fff; padding:14px;
+  background:${COULEUR_DEMARRAGE};
   display:flex; align-items:center; justify-content:center;
-  box-shadow:0 14px 38px rgba(3,12,32,.34);
 }
-.sp-logo{ max-width:100%; max-height:100%; object-fit:contain; }
+.sp-icone{ ${TAILLE_ICONE} }
 
-.sp-sigle{
-  margin-top:22px; color:#fff;
-  font-size:21px; font-weight:700; letter-spacing:-.01em;
-  line-height:1.25; overflow-wrap:anywhere;
-}
-
+/* La barre ne bouge pas le logo (positionnée à part) et n'apparaît que si
+   le chargement dure : sur un démarrage rapide, l'écran reste exactement
+   celui d'Android. */
 .sp-barre{
-  width:120px; height:3px; border-radius:3px;
+  position:absolute; left:50%; top:50%;
+  margin-left:-48px; margin-top:calc(min(31vw, 128px) + 36px);
+  width:96px; height:3px; border-radius:3px; overflow:hidden;
   background:rgba(255,255,255,.18);
-  margin-top:26px; overflow:hidden;
+  opacity:0; animation:spApparait .4s ease .9s forwards;
+}
+@supports not (margin-top:min(1px, 2px)){
+  .sp-barre{ margin-top:164px; }
 }
 .sp-barre span{
   display:block; width:40%; height:100%; border-radius:3px;
   background:rgba(255,255,255,.75);
   animation:spGlisse 1.1s ease-in-out infinite;
 }
-
-.sp-plateforme{
-  position:absolute; bottom:30px; z-index:1;
-  color:rgba(255,255,255,.5); font-size:12px;
-  letter-spacing:.09em; text-transform:uppercase;
-}
-
-@keyframes spIn{
-  from{ opacity:0; transform:translateY(10px) scale(.97); }
-  to{ opacity:1; transform:none; }
-}
+@keyframes spApparait{ to{ opacity:1; } }
 @keyframes spGlisse{
   0%{ transform:translateX(-100%); }
   100%{ transform:translateX(250%); }
 }
-
 @media (prefers-reduced-motion:reduce){
-  .sp-contenu{ animation:none; }
   .sp-barre span{ animation:none; width:100%; }
 }
 `;

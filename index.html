@@ -8,8 +8,9 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icone_180.png" />     
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="preload" as="image" href="/icons/icon-512.png" />
 
-    <title>Mutuelle</title>
+    <title>Babamoo</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,6 +24,25 @@
         -webkit-text-size-adjust: 100%;
       }
       * { box-sizing: border-box; }
+
+      /* Écran de démarrage affiché avant que le code ne soit chargé :
+         identique à celui d'Android (couleur et icône du manifeste) et à
+         SplashScreen.jsx, qui le remplace sans que rien ne bouge. */
+      #demarrage {
+        position: fixed;
+        inset: 0;
+        z-index: 500;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #0D47A1;
+      }
+      #demarrage img {
+        width: 62vw;
+        max-width: 256px;
+        height: auto;
+        display: block;
+      }
 
       /* Panneau de diagnostic — visible uniquement en cas d'erreur */
       #diagnostic {
@@ -62,7 +82,7 @@
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="demarrage"><img src="/icons/icon-512.png" alt="" /></div></div>
 
     <!-- Diagnostic mobile : sans console accessible sur téléphone, l'erreur
          qui empêche l'application de démarrer s'affiche directement à l'écran.
@@ -112,9 +132,11 @@
         // au moins le contexte : version du navigateur et adresse.
         setTimeout(function () {
           var racine = document.getElementById('root');
-          if (!vu && racine && racine.children.length === 0) {
+          // L'écran de démarrage encore présent veut dire que React n'a jamais
+          // pris la main.
+          if (!vu && racine && (racine.children.length === 0 || document.getElementById('demarrage'))) {
             afficher(
-              'Aucune erreur remontée, mais la page est restée vide.',
+              'Aucune erreur remontée, mais l\'application n\'a pas démarré.',
               'Adresse : ' + location.href +
               '\n\nNavigateur : ' + navigator.userAgent
             );

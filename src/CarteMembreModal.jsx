@@ -3,7 +3,6 @@ import { X, Download, Loader2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useParametrage, construireMatricule, LOGO_DEFAUT } from "./useParametrage";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
-import { PAGNE_LISERE } from "./pagne";
 
 export default function CarteMembreModal({ membre, onClose }) {
   const { params, loading } = useParametrage();
@@ -72,8 +71,6 @@ export default function CarteMembreModal({ membre, onClose }) {
         {/* ---------- La carte ---------- */}
         <div className="cm-stage">
           <div className="cm-card" ref={carteRef}>
-            {/* Lisière de pagne Babamoo, signature de la plateforme */}
-            <div className="cm-pagne" style={{ backgroundImage: PAGNE_LISERE }} />
             <div className="cm-inner">
               <div className="cm-shine" />
 
@@ -213,13 +210,8 @@ const CSS = `
   color:#fff;
   box-shadow:${SHADOW.lg};
 }
-.cm-pagne{
-  position:absolute; left:0; right:0; top:0; height:4.4cqw; z-index:1;
-  background-repeat:repeat-x; background-size:8.8cqw 4.4cqw;
-  box-shadow:0 .4cqw 1.2cqw rgba(0,16,64,.35);
-}
 .cm-inner{
-  position:absolute; inset:4.4cqw 0 0 0; padding:3.8cqw 5cqw 4.4cqw;
+  position:absolute; inset:0; padding:5cqw;
   display:flex; flex-direction:column;
 }
 .cm-shine{

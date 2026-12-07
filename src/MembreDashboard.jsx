@@ -8,6 +8,7 @@ import {
   GraduationCap, Briefcase, Handshake, FileBadge, History, Receipt, ChevronsUpDown, Check, Loader2, Coins, WifiOff, HelpCircle, Eye,
 } from "lucide-react";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
+import { demanderAffichageRecu } from "./recuAMontrer";
 import CarteMembreModal from "./CarteMembreModal";
 import CarteCaisseOrganisation from "./CarteCaisseOrganisation";
 import {
@@ -207,15 +208,31 @@ export default function MembreDashboard({ membre, onPage, onSignOut }) {
         paiements = data || [];
       }
 
+      // Numéros de reçu des paiements affichés (registre des reçus) : la
+      // carte du flux mène au reçu. Sans le registre, le flux reste simple.
+      let recuParPaiement = {};
+      if (paiements.length) {
+        const { data: rs } = await supabase.from("recus")
+          .select("paiement_id, numero, statut")
+          .in("paiement_id", paiements.map((p) => p.id));
+        (rs || []).forEach((r) => { recuParPaiement[r.paiement_id] = r; });
+      }
+
       // Flux agrégé
       const flux = [
-        ...paiements.map((p) => ({
-          id: "p" + p.id,
-          type: "paiement",
-          titre: mot("cotisation") + " reçue",
-          texte: `Votre paiement de ${montant(p.montant)} FCFA a été enregistré avec succès.`,
-          date: p.created_at,
-        })),
+        ...paiements.map((p) => {
+          const recu = recuParPaiement[p.id];
+          const valide = recu && recu.statut !== "annule";
+          return {
+            id: "p" + p.id,
+            type: "paiement",
+            titre: mot("cotisation") + " reçue",
+            texte: `Votre paiement de ${montant(p.montant)} FCFA a été enregistré avec succès.`
+              + (valide ? ` Reçu n° ${recu.numero}.` : ""),
+            date: p.created_at,
+            recu: valide ? p.id : null,
+          };
+        }),
         ...tks.map((t) => ({
           id: "t" + t.id,
           type: "tombola",
@@ -630,7 +647,13 @@ export default function MembreDashboard({ membre, onPage, onSignOut }) {
               <div className="md-empty">Aucune activité récente.</div>
             ) : (
               <ul className="md-notif-list">
-                {notifs.map((n) => <NotifItem key={n.id} n={n} />)}
+                {notifs.map((n) => (
+                  <NotifItem
+                    key={n.id}
+                    n={n}
+                    onOuvrir={n.recu ? () => { demanderAffichageRecu(n.recu); onPage("recus_membre"); } : null}
+                  />
+                ))}
               </ul>
             )}
           </aside>
@@ -646,7 +669,7 @@ export default function MembreDashboard({ membre, onPage, onSignOut }) {
 
 /* ---------------- Notification ---------------- */
 
-function NotifItem({ n }) {
+function NotifItem({ n, onOuvrir }) {
   const STYLES = {
     paiement:      { Icon: Wallet,    color: C.success,      soft: "#DCFCE7" },
     tombola:       { Icon: Ticket,    color: C.warning,      soft: "#FEF3C7" },
@@ -657,17 +680,29 @@ function NotifItem({ n }) {
   };
   const s = STYLES[n.type] || STYLES.communication;
 
-  return (
-    <li className="md-notif">
+  const contenu = (
+    <>
       <span className="md-notif-icon" style={{ background: s.soft, color: s.color }}>
         <s.Icon size={17} />
       </span>
       <div className="md-notif-body">
         <div className="md-notif-title">{n.titre}</div>
         <div className="md-notif-text">{n.texte}</div>
+        {onOuvrir && (
+          <div className="md-notif-lien">Voir le reçu <ChevronRight size={14} /></div>
+        )}
       </div>
       <span className="md-notif-time">{relatif(n.date)}</span>
+    </>
+  );
+
+  // Une carte « paiement » munie d'un reçu s'ouvre sur ce reçu
+  return onOuvrir ? (
+    <li>
+      <button className="md-notif md-notif-cliquable" onClick={onOuvrir}>{contenu}</button>
     </li>
+  ) : (
+    <li className="md-notif">{contenu}</li>
   );
 }
 
@@ -938,6 +973,15 @@ const CSS = `
 .md-notif-title{ font-size:14px; font-weight:600; }
 .md-notif-text{ font-size:12.5px; color:${C.textMuted}; line-height:1.5; margin-top:3px; }
 .md-notif-time{ font-size:11.5px; color:${C.textSubtle}; flex-shrink:0; white-space:nowrap; }
+.md-notif-cliquable{
+  width:100%; text-align:left; font-family:inherit; color:inherit; cursor:pointer;
+  transition:border-color .16s ease, box-shadow .16s ease;
+}
+.md-notif-cliquable:hover{ border-color:${C.primary}; box-shadow:${SHADOW.xs}; }
+.md-notif-lien{
+  display:inline-flex; align-items:center; gap:2px; margin-top:6px;
+  font-size:12.5px; font-weight:600; color:${C.primary};
+}
 
 /* ---- Profil ---- */
 .md-profile{

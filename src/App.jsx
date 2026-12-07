@@ -16,6 +16,7 @@ import InscriptionOrganisationScreen, { lireInscriptionGoogleEnAttente } from ".
 import DonPubliqueScreen from "./DonPubliqueScreen";
 import VerificationRecu from "./VerificationRecu";
 import MesRecus from "./MesRecus";
+import { demanderAffichageRecu } from "./recuAMontrer";
 import LoginScreen from "./LoginScreen";
 import AdhesionFlow from "./AdhesionFlow";
 
@@ -105,7 +106,10 @@ function lirePageAOuvrir() {
     const url = new URL(window.location.href);
     const cible = url.searchParams.get("ouvrir");
     if (!cible) return null;
+    // &p=<paiement> : le reçu de ce paiement est mis en avant
+    if (cible === "recus_membre") demanderAffichageRecu(url.searchParams.get("p"));
     url.searchParams.delete("ouvrir");
+    url.searchParams.delete("p");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     return PAGES_OUVRABLES.includes(cible) ? cible : null;
   } catch {

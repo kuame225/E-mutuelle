@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Receipt, Download, Loader2, Share2, Check, WifiOff, ShieldCheck } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { sauverCache, lireCache, ressembleAUneCoupureReseau } from "./offlineCache";
 import { useParametrage } from "./useParametrage";
 import { C, R, SHADOW } from "./theme";
 import { genererRecu, adresseVerification, codeLisible } from "./RecuPaiement";
+import { prendreRecuAMontrer } from "./recuAMontrer";
 
 /**
  * Espace membre — « Mes reçus ».
@@ -26,6 +27,8 @@ export default function MesRecus({ membre }) {
   const [erreur, setErreur] = useState("");
   const [depuisCache, setDepuisCache] = useState(false);
   const [horodatageCache, setHorodatageCache] = useState(null);
+  const [surbrillance, setSurbrillance] = useState(null);
+  const aMontrer = useRef(prendreRecuAMontrer());   // paiement venu du flux ou d'une notification
 
   async function charger() {
     const idCache = `recus_${membre.id}`;
@@ -33,6 +36,7 @@ export default function MesRecus({ membre }) {
     if (dejaEnCache) {
       setRecus(dejaEnCache.donnees);
       setLoading(false);
+      montrer(dejaEnCache.donnees);
     }
 
     try {
@@ -46,10 +50,12 @@ export default function MesRecus({ membre }) {
       sauverCache(idCache, data || []);
       setRecus(data || []);
       setDepuisCache(false);
+      montrer(data || []);
     } catch (e) {
       const secours = lireCache(idCache);
       if (secours) {
         setRecus(secours.donnees);
+        montrer(secours.donnees);
         setDepuisCache(true);
         setHorodatageCache(secours.horodatage);
       } else if (!ressembleAUneCoupureReseau(e)) {
@@ -60,6 +66,25 @@ export default function MesRecus({ membre }) {
   }
 
   useEffect(() => { charger(); }, [membre.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Met en avant le reçu demandé : bonne année, défilement, surbrillance.
+  function montrer(liste) {
+    const pid = aMontrer.current;
+    if (!pid) return;
+    const r = liste.find((x) => String(x.paiement_id) === pid);
+    if (!r) return;   // reçu pas encore disponible : on réessaiera au prochain chargement
+    aMontrer.current = null;
+    setAnnee(r.annee);
+    setSurbrillance(r.id);
+  }
+
+  useEffect(() => {
+    if (!surbrillance) return;
+    const el = document.getElementById("recu-" + surbrillance);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const t = setTimeout(() => setSurbrillance(null), 2600);
+    return () => clearTimeout(t);
+  }, [surbrillance]);
 
   const annees = useMemo(
     () => [...new Set(recus.map((r) => r.annee))].sort((a, b) => b - a),
@@ -159,6 +184,8 @@ export default function MesRecus({ membre }) {
               return (
                 <div
                   key={r.id}
+                  id={"recu-" + r.id}
+                  className={surbrillance === r.id ? "mr-surbrillance" : undefined}
                   style={{
                     display: "flex", alignItems: "center", gap: 12, padding: "14px 16px",
                     borderBottom: i < visibles.length - 1 ? `1px solid ${C.border}` : "none",
@@ -243,7 +270,9 @@ export default function MesRecus({ membre }) {
         </>
       )}
 
-      <style>{`.mr-spin{animation:mr-tourne .9s linear infinite}@keyframes mr-tourne{to{transform:rotate(360deg)}}`}</style>
+      <style>{`.mr-spin{animation:mr-tourne .9s linear infinite}@keyframes mr-tourne{to{transform:rotate(360deg)}}
+.mr-surbrillance{animation:mr-eclat 2.6s ease-out}
+@keyframes mr-eclat{0%,35%{background:${C.primarySoft};box-shadow:inset 4px 0 0 ${C.primary}}100%{background:transparent;box-shadow:inset 4px 0 0 transparent}}`}</style>
     </div>
   );
 }

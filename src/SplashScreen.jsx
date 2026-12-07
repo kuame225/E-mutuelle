@@ -27,11 +27,11 @@ export const COULEUR_DEMARRAGE = "#0D47A1";
 // tuile blanche aux coins arrondis. (icon-512.png, sans fond, paraîtrait
 // sombre sur le bleu.)
 const ICONE = "/icons/icon-512-maskable.png";
-// Android n'affiche que la zone centrale (80 %) de l'icône maskable, sur
+// Android n'affiche que la zone centrale (≈ 87 %) de l'icône maskable, sur
 // une tuile blanche aux coins arrondis, centrée sur tout l'écran — barre
 // d'état comprise. Mesuré sur un enregistrement d'écran : la tuile fait
 // 62 % de la largeur (256 px au plus), coins à 24 %.
-const ZOOM_ICONE = 1.25;
+const ZOOM_ICONE = 1.15;
 const RAYON = "24%";
 const ANGLE = -24;          // inclinaison du pagne, en degrés
 const LISERE = 30;          // épaisseur de chaque lisière, en pixels

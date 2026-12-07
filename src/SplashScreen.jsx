@@ -23,8 +23,11 @@ import { PAGNE_LISERE } from "./pagne";
 // Doit rester identique à background_color dans vite.config.js et à
 // la couleur de #demarrage dans index.html.
 export const COULEUR_DEMARRAGE = "#0D47A1";
-const ICONE = "/icons/icon-512.png";
-const TAILLE_ICONE = "width:62vw;max-width:256px;height:auto;display:block;border-radius:22%;";
+// Icône « maskable » du manifeste : c'est elle qu'Android affiche, sur sa
+// tuile blanche aux coins arrondis. (icon-512.png, sans fond, paraîtrait
+// sombre sur le bleu.)
+const ICONE = "/icons/icon-512-maskable.png";
+const TAILLE_ICONE = "width:62vw;max-width:256px;height:auto;display:block;border-radius:30%;background:#fff;";
 const ANGLE = -24;          // inclinaison du pagne, en degrés
 const LISERE = 30;          // épaisseur de chaque lisière, en pixels
 
@@ -106,7 +109,7 @@ function ouvrirLePagne(depart) {
   const r = depart || { left: window.innerWidth / 2 - 128, top: window.innerHeight / 2 - 128, width: 256, height: 256 };
   const logo = el("img",
     `position:absolute;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;` +
-    `border-radius:22%;transform-origin:0 0;will-change:transform;` +
+    `border-radius:30%;background:#fff;transform-origin:0 0;will-change:transform;` +
     `box-shadow:0 18px 44px rgba(3,12,32,.30);`, scene);
   logo.src = ICONE;
   logo.alt = "";

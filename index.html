@@ -8,7 +8,7 @@
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icone_180.png" />     
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-    <link rel="preload" as="image" href="/icons/icon-512.png" />
+    <link rel="preload" as="image" href="/icons/icon-512-maskable.png" />
 
     <title>Babamoo</title>
 
@@ -42,7 +42,8 @@
         max-width: 256px;
         height: auto;
         display: block;
-        border-radius: 22%;
+        border-radius: 30%;
+        background: #fff;
       }
 
       /* Panneau de diagnostic — visible uniquement en cas d'erreur */
@@ -83,7 +84,7 @@
     </style>
   </head>
   <body>
-    <div id="root"><div id="demarrage"><img src="/icons/icon-512.png" alt="" /></div></div>
+    <div id="root"><div id="demarrage"><img src="/icons/icon-512-maskable.png" alt="" /></div></div>
 
     <!-- Diagnostic mobile : sans console accessible sur téléphone, l'erreur
          qui empêche l'application de démarrer s'affiche directement à l'écran.

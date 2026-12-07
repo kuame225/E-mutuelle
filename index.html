@@ -9,6 +9,25 @@
     <link rel="apple-touch-icon" href="/icone_180.png" />     
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="preload" as="image" href="/icons/icon-512-maskable.png" />
+    <script>
+      // Application installée : Android centre son écran de démarrage sur
+      // tout l'écran, barre d'état comprise, alors que la page commence
+      // sous cette barre. On remonte le logo de la moitié de l'écart pour
+      // qu'il ne bouge pas au passage de l'un à l'autre.
+      (function () {
+        try {
+          if (!window.matchMedia('(display-mode: standalone)').matches) return;
+          // Hauteur cachée par le système : barre d'état seule (navigation
+          // par gestes), ou barre d'état + barre des trois boutons en bas.
+          var cache = screen.height - window.innerHeight;
+          if (cache <= 0 || cache > 140) return;
+          var decalage = cache < 40
+            ? cache / 2                // barre d'état seule
+            : 24 - cache / 2;          // + boutons : barre d'état ≈ 24 px
+          document.documentElement.style.setProperty('--decalage-demarrage', decalage + 'px');
+        } catch (e) {}
+      })();
+    </script>
 
     <title>Babamoo</title>
 
@@ -37,13 +56,23 @@
         justify-content: center;
         background: #0D47A1;
       }
-      #demarrage img {
+      /* Comme Android : zone centrale (80 %) de l'icône maskable, sur une
+         tuile blanche aux coins arrondis, centrée sur tout l'écran. */
+      #demarrage .tuile {
         width: 62vw;
+        height: 62vw;
         max-width: 256px;
-        height: auto;
-        display: block;
-        border-radius: 30%;
+        max-height: 256px;
+        border-radius: 24%;
         background: #fff;
+        overflow: hidden;
+        transform: translateY(calc(-1 * var(--decalage-demarrage, 0px)));
+      }
+      #demarrage img {
+        width: 100%;
+        height: 100%;
+        display: block;
+        transform: scale(1.25);
       }
 
       /* Panneau de diagnostic — visible uniquement en cas d'erreur */
@@ -84,7 +113,7 @@
     </style>
   </head>
   <body>
-    <div id="root"><div id="demarrage"><img src="/icons/icon-512-maskable.png" alt="" /></div></div>
+    <div id="root"><div id="demarrage"><div class="tuile"><img src="/icons/icon-512-maskable.png" alt="" /></div></div></div>
 
     <!-- Diagnostic mobile : sans console accessible sur téléphone, l'erreur
          qui empêche l'application de démarrer s'affiche directement à l'écran.

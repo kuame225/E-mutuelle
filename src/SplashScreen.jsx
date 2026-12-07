@@ -27,7 +27,12 @@ export const COULEUR_DEMARRAGE = "#0D47A1";
 // tuile blanche aux coins arrondis. (icon-512.png, sans fond, paraîtrait
 // sombre sur le bleu.)
 const ICONE = "/icons/icon-512-maskable.png";
-const TAILLE_ICONE = "width:62vw;max-width:256px;height:auto;display:block;border-radius:30%;background:#fff;";
+// Android n'affiche que la zone centrale (80 %) de l'icône maskable, sur
+// une tuile blanche aux coins arrondis, centrée sur tout l'écran — barre
+// d'état comprise. Mesuré sur un enregistrement d'écran : la tuile fait
+// 62 % de la largeur (256 px au plus), coins à 24 %.
+const ZOOM_ICONE = 1.25;
+const RAYON = "24%";
 const ANGLE = -24;          // inclinaison du pagne, en degrés
 const LISERE = 30;          // épaisseur de chaque lisière, en pixels
 
@@ -62,7 +67,7 @@ export default function SplashScreen({ onDone, pret = true, dureeMin = 400 }) {
   return (
     <div className="sp-shell">
       <style>{CSS}</style>
-      <img ref={iconeRef} src={ICONE} alt="" className="sp-icone" />
+      <div ref={iconeRef} className="sp-tuile"><img src={ICONE} alt="" /></div>
       <div className="sp-barre"><span /></div>
     </div>
   );
@@ -107,12 +112,14 @@ function ouvrirLePagne(depart) {
 
   // Le logo : une copie posée exactement sur celui de l'écran de démarrage.
   const r = depart || { left: window.innerWidth / 2 - 128, top: window.innerHeight / 2 - 128, width: 256, height: 256 };
-  const logo = el("img",
+  const logo = el("div",
     `position:absolute;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;` +
-    `border-radius:30%;background:#fff;transform-origin:0 0;will-change:transform;` +
+    `border-radius:${RAYON};background:#fff;overflow:hidden;transform-origin:0 0;will-change:transform;` +
     `box-shadow:0 18px 44px rgba(3,12,32,.30);`, scene);
-  logo.src = ICONE;
-  logo.alt = "";
+  const logoImg = el("img",
+    `width:100%;height:100%;display:block;transform:scale(${ZOOM_ICONE});`, logo);
+  logoImg.src = ICONE;
+  logoImg.alt = "";
 
   const retirer = () => {
     const cible = document.querySelector("[data-logo-entete]");
@@ -187,14 +194,19 @@ const CSS = `
   background:${COULEUR_DEMARRAGE};
   display:flex; align-items:center; justify-content:center;
 }
-.sp-icone{ ${TAILLE_ICONE} }
+.sp-tuile{
+  width:62vw; height:62vw; max-width:256px; max-height:256px;
+  border-radius:${RAYON}; background:#fff; overflow:hidden;
+  transform:translateY(calc(-1 * var(--decalage-demarrage, 0px)));
+}
+.sp-tuile img{ width:100%; height:100%; display:block; transform:scale(${ZOOM_ICONE}); }
 
 /* La barre ne bouge pas le logo (positionnée à part) et n'apparaît que si
    le chargement dure : sur un démarrage rapide, l'écran reste exactement
    celui d'Android. */
 .sp-barre{
   position:absolute; left:50%; top:50%;
-  margin-left:-48px; margin-top:164px;
+  margin-left:-48px; margin-top:150px;
   width:96px; height:3px; border-radius:3px; overflow:hidden;
   background:rgba(255,255,255,.18);
   opacity:0; animation:spApparait .4s ease .9s forwards;

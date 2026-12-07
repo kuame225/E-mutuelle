@@ -7,6 +7,7 @@ import {
 import { jsPDF } from "jspdf";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
+import RegistreRecus from "./RegistreRecus";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const FILTRES = [
@@ -787,6 +788,9 @@ export default function ComptabilitePage() {
           </ul>
         )}
       </section>
+
+      {/* ---- Registre des reçus ---- */}
+      <RegistreRecus annee={enTout ? null : anneeNum} />
 
       {/* ---- Fenêtre : clôture ---- */}
       {modal === "cloture" && (

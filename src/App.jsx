@@ -97,6 +97,22 @@ try {
   }
 } catch { /* navigation privée stricte : l'événement ci-dessous suffit */ }
 
+// Pages de l'espace membre qu'une notification peut ouvrir directement
+// (?ouvrir=…). Le paramètre est lu une seule fois puis retiré de l'adresse.
+const PAGES_OUVRABLES = ["recus_membre", "cotisations", "documents_membre"];
+function lirePageAOuvrir() {
+  try {
+    const url = new URL(window.location.href);
+    const cible = url.searchParams.get("ouvrir");
+    if (!cible) return null;
+    url.searchParams.delete("ouvrir");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    return PAGES_OUVRABLES.includes(cible) ? cible : null;
+  } catch {
+    return null;
+  }
+}
+
 function Shell() {
   const { session, isAdmin, isExploitant, signOut, loading } = useAuth();
   const { params, loading: parametrageEnCours } = useParametrage();
@@ -244,7 +260,15 @@ function Shell() {
       .then(({ data }) => {
         setMembre(data || null);
         setLoadingMembre(false);
-        if (data && !isAdmin) setPage("accueil");
+        // Ouverture depuis une notification (?ouvrir=recus_membre) : on
+        // va directement à la page demandée de l'espace membre.
+        const cible = data ? lirePageAOuvrir() : null;
+        if (cible) {
+          setEspaceAdmin(false);
+          setPage(cible);
+        } else if (data && !isAdmin) {
+          setPage("accueil");
+        }
       });
   }, [session, isAdmin, params.organisation_id]);
 

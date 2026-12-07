@@ -299,7 +299,8 @@ export default function LandingPage({ onCreationMutuelle, onConnexion }) {
       <header className="lp-header">
         <div className="lp-nav">
           <div className="lp-wordmark">
-            <span className="lp-mark">
+            {/* data-logo-entete : l'écran de démarrage y fait atterrir son logo. */}
+            <span className="lp-mark" data-logo-entete>
               <img src="/logo-babamoo.png" alt="Babamoo" />
             </span>
             {NOM_PLATEFORME}

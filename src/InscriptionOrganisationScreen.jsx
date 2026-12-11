@@ -199,7 +199,7 @@ function PageInscription({ children }) {
             </li>
             <li>
               <span className="io-marque-icone"><CheckCircle2 size={16} /></span>
-              2 mois d'essai complet, sans engagement
+              Gratuit pour votre organisation, sans engagement
             </li>
           </ul>
 
@@ -662,9 +662,9 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
           <div className="io-rappel-tarif io-rappel-succes">
             <ShieldCheck size={16} />
             <p>
-              Dès l'activation : 2 mois d'essai gratuit et complet. La
-              facturation (forfait + variable, et frais de mise en service
-              éventuels) ne commence qu'à l'issue de cet essai.
+              Babamoo est gratuit pour votre organisation, sans abonnement.
+              Seuls les membres qui paient par Mobile Money règlent de petits
+              frais de service ; les paiements en espèces restent sans frais.
             </p>
           </div>
           <div className="io-barre"><span /></div>
@@ -849,11 +849,11 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
               <div className="io-rappel-tarif">
                 <ShieldCheck size={16} />
                 <p>
-                  <strong>2 mois d'essai gratuit</strong>, accès complet, sans paiement.
-                  À l'issue de l'essai : forfait + composante variable selon votre
-                  activité, et d'éventuels frais de mise en service (facturés une
-                  seule fois). Votre demande doit d'abord être validée par notre
-                  équipe avant toute activation.
+                  <strong>Gratuit pour votre organisation</strong>, accès complet,
+                  sans abonnement. Seuls les membres qui paient leur cotisation par
+                  Mobile Money règlent de petits frais de service (4 %, 250 F au
+                  plus) ; les paiements en espèces restent sans frais. Votre demande
+                  doit d'abord être validée par notre équipe avant toute activation.
                 </p>
               </div>
 

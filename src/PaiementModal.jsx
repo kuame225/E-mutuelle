@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, Smartphone, Banknote, Check, Loader2, Download, Receipt } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { genererRecu } from "./RecuPaiement";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import { useParametrage } from "./useParametrage";
 import { LiserePagne } from "./pagne";
+import { chargerBaremeCommission, calculerCommission, modeAvecCommission } from "./commission";
 
 const MODES = [
   { id: "cash", label: "Espèces", icon: Banknote, desc: "Remis au trésorier" },
@@ -21,10 +22,19 @@ const MODES = [
  * rappelle le paiement et son numéro de reçu officiel ; le reçu PDF porte
  * le vrai paiement (numéro, QR code de vérification).
  */
-export default function PaiementModal({ cotisation, membre, onClose, onSuccess }) {
+export default function PaiementModal({ cotisation, membre, onClose, onSuccess, modeInitial }) {
   const { params } = useParametrage();
   const resteAPayer = cotisation.montant_du - cotisation.montant_paye;
-  const [mode, setMode] = useState("cash");
+  const [mode, setMode] = useState(
+    MODES.some((m) => m.id === modeInitial) ? modeInitial : "cash"
+  );
+
+  // Commission Babamoo sur les paiements Mobile Money (jamais en espèces) :
+  // elle s'enregistre toute seule, il s'agit ici d'informer le trésorier.
+  const [bareme, setBareme] = useState(null);
+  useEffect(() => {
+    chargerBaremeCommission(cotisation.organisation_id).then(setBareme);
+  }, [cotisation.organisation_id]);
   const [montant, setMontant] = useState(resteAPayer);
   const [fractionne, setFractionne] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -38,6 +48,7 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess }
     ? (cotisation.motif || "Cotisation exceptionnelle")
     : formatPeriode(cotisation.periode);
   const montantValide = montant > 0 && montant <= resteAPayer;
+  const commission = bareme?.active && modeAvecCommission(mode) ? calculerCommission(montant, bareme) : 0;
   const progression = cotisation.montant_du
     ? Math.min((cotisation.montant_paye / cotisation.montant_du) * 100, 100) : 0;
   const modeChoisi = MODES.find((m) => m.id === mode);
@@ -255,6 +266,19 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess }
               ))}
             </div>
 
+            {commission > 0 && montantValide && (
+              <div className="pm-commission">
+                {bareme.a_charge_org ? (
+                  <>Frais de service Babamoo : <strong>{fcfa(commission)} F</strong>, pris en charge par l'organisation
+                  et ajoutés au relevé du mois.</>
+                ) : (
+                  <>Le membre a dû envoyer <strong>{fcfa(montant + commission)} F</strong>, dont{" "}
+                  <strong>{fcfa(commission)} F</strong> de frais de service Babamoo, mis de côté
+                  pour le relevé du mois (hors caisse).</>
+                )}
+              </div>
+            )}
+
             {error && <div className="pm-erreur">{error}</div>}
 
             <button className="pm-bouton" disabled={loading || !montantValide} onClick={handlePayer}>
@@ -389,6 +413,13 @@ const CSS = `
 .pm-mode-texte strong{ display:block; font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pm-mode-texte small{ display:block; font-size:11.5px; color:${C.textSubtle}; }
 .pm-mode-coche{ margin-left:auto; color:${C.primary}; flex-shrink:0; }
+
+/* Commission */
+.pm-commission{
+  background:${PALETTE.blue50}; border:1px solid ${C.primarySoft}; color:${C.textMuted};
+  border-radius:${R.md}px; padding:10px 12px; font-size:12.5px; line-height:1.5; margin-bottom:${S.md}px;
+}
+.pm-commission strong{ color:${C.text}; }
 
 /* Messages et boutons */
 .pm-erreur{

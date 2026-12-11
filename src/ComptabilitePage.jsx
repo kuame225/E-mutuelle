@@ -8,6 +8,7 @@ import { jsPDF } from "jspdf";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import RegistreRecus from "./RegistreRecus";
+import RelevesCommission from "./RelevesCommission";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const FILTRES = [
@@ -788,6 +789,9 @@ export default function ComptabilitePage() {
           </ul>
         )}
       </section>
+
+      {/* ---- Frais de service Babamoo (hors caisse) ---- */}
+      <RelevesCommission />
 
       {/* ---- Registre des reçus ---- */}
       <RegistreRecus annee={enTout ? null : anneeNum} />

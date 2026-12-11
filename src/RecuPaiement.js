@@ -53,6 +53,7 @@ export async function genererRecu({ membre, cotisation, paiement, params }) {
   }
   const lienVerification = officiel ? adresseVerification(officiel.jeton) : null;
   const qr = lienVerification ? await dessinerQr(lienVerification) : null;
+  const fraisService = await lireCommission(paiement);
 
   const org = params || (await lireParametrage());
   const logo = await chargerImage(org.logo_url || LOGO_DEFAUT)
@@ -135,7 +136,8 @@ export async function genererRecu({ membre, cotisation, paiement, params }) {
     ["Mode", formatMode(paiement.mode_paiement)],
     ["Référence", propre(paiement.reference_transaction || "—")],
     ["Date", dateCourte(paiement.created_at) + " à " + heure(paiement.created_at)],
-  ]);
+    fraisService > 0 && ["Frais Babamoo", formaterMontant(fraisService) + " F (en plus de la cotisation)"],
+  ].filter(Boolean));
 
   // ---------------- Récapitulatif ----------------
   const yRecap = 166;
@@ -280,6 +282,24 @@ function tampon(doc, cx, cy, mot, couleur) {
   doc.setFont("helvetica", "bold"); doc.setFontSize(mot.length > 5 ? 12 : 14); doc.setTextColor(...couleur);
   const [tx, ty] = pt(0, 2);
   doc.text(mot, tx, ty, { align: "center", angle: 12 });
+}
+
+/* ---------------- Commission Babamoo ---------------- */
+
+// Frais de service payés par le membre en plus de la cotisation
+// (commissions_babamoo.sql). 0 si aucun, si l'organisation les prend à sa
+// charge, ou si le script n'est pas encore exécuté.
+async function lireCommission(paiement) {
+  if (!paiement || !paiement.id) return 0;
+  try {
+    const { data, error } = await supabase.from("commissions")
+      .select("montant_commission, a_charge_org, statut")
+      .eq("paiement_id", paiement.id).maybeSingle();
+    if (error || !data || data.statut !== "due" || data.a_charge_org) return 0;
+    return Number(data.montant_commission) || 0;
+  } catch {
+    return 0;
+  }
 }
 
 /* ---------------- Traçabilité ---------------- */

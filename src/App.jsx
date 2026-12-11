@@ -17,6 +17,7 @@ import DonPubliqueScreen from "./DonPubliqueScreen";
 import VerificationRecu from "./VerificationRecu";
 import MesRecus from "./MesRecus";
 import { demanderAffichageRecu } from "./recuAMontrer";
+import { chargerBaremeCommission, commissionMembre } from "./commission";
 import LoginScreen from "./LoginScreen";
 import AdhesionFlow from "./AdhesionFlow";
 
@@ -1271,6 +1272,20 @@ function MembreCotisations({ membre }) {
   const [declarationOuverte, setDeclarationOuverte] = useState(null); // cotisation ou tableau de cotisations
   const [waveEnCours, setWaveEnCours] = useState(null); // cotisation.id ou "groupe"
   const [waveErreur, setWaveErreur] = useState("");
+
+  // Commission Babamoo ajoutée aux paiements Mobile Money (0 si non active,
+  // ou si l'organisation la prend à sa charge) — voir commission.js.
+  const [bareme, setBareme] = useState(null);
+  useEffect(() => {
+    chargerBaremeCommission(membre.organisation_id).then(setBareme);
+  }, [membre.organisation_id]);
+  const libelleWave = (montants) => {
+    const liste = Array.isArray(montants) ? montants : [montants];
+    const frais = commissionMembre(liste, bareme, "wave");
+    if (!frais) return "Payer avec Wave";
+    const total = liste.reduce((s, m) => s + Number(m || 0), 0) + frais;
+    return `Payer ${montant(total)} F avec Wave`;
+  };
   const [selection, setSelection] = useState([]); // ids des cotisations cochées
   const [telechargementHistorique, setTelechargementHistorique] = useState(false);
   const [depuisCache, setDepuisCache] = useState(false);
@@ -1641,7 +1656,7 @@ function MembreCotisations({ membre }) {
                           fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
                         }}
                       >
-                        {waveEnCours === c.id ? "Redirection…" : "Payer avec Wave"}
+                        {waveEnCours === c.id ? "Redirection…" : libelleWave(reste)}
                       </button>
                     )}
 
@@ -1729,7 +1744,9 @@ function MembreCotisations({ membre }) {
                     fontFamily: "inherit", fontSize: 12.5, fontWeight: 600,
                   }}
                 >
-                  {waveEnCours === "groupe" ? "Redirection…" : "Payer avec Wave"}
+                  {waveEnCours === "groupe"
+                    ? "Redirection…"
+                    : libelleWave(cotisationsSelectionnees.map((c) => (c.montant_du || 0) - (c.montant_paye || 0)))}
                 </button>
               )}
               {moyens.length > 0 && (
@@ -1818,7 +1835,7 @@ function MembreCotisations({ membre }) {
                             fontFamily: "inherit", fontSize: 12.5, fontWeight: 600,
                           }}
                         >
-                          {waveEnCours === c.id ? "Redirection…" : "Payer avec Wave"}
+                          {waveEnCours === c.id ? "Redirection…" : libelleWave((c.montant_du || 0) - (c.montant_paye || 0))}
                         </button>
                       )}
 
@@ -3084,6 +3101,23 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
 
   const [moyenId, setMoyenId] = useState(moyens[0]?.id || "");
   const [montantSaisi, setMontantSaisi] = useState(String(restant));
+
+  // Commission Babamoo (Mobile Money uniquement, voir commission.js) :
+  // calculée échéance par échéance, comme la base l'enregistrera.
+  const [bareme, setBareme] = useState(null);
+  useEffect(() => {
+    chargerBaremeCommission(membre.organisation_id).then(setBareme);
+  }, [membre.organisation_id]);
+  const moyenChoisi = moyens.find((m) => m.id === moyenId) || moyens[0];
+  const montantsEcheances = [
+    ...liste.map((c) => (c.montant_du || 0) - (c.montant_paye || 0)),
+    ...moisAvance.map(() => montantMensuel),
+  ].filter((m) => m > 0);
+  const saisi = parseInt(montantSaisi, 10) || 0;
+  const commission = commissionMembre(
+    saisi === restant ? montantsEcheances : [saisi], bareme, moyenChoisi?.type
+  );
+  const aEnvoyer = saisi + commission;
   useEffect(() => { setMontantSaisi(String(restant)); }, [restant]);
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -3320,19 +3354,40 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
 
                 {/* Comment régler avec le moyen choisi : numéro, consignes, lien */}
                 <div style={{ marginTop: 10, background: C.bg, borderRadius: R.md, padding: "4px 14px 12px" }}>
-                  {choisi.numero && (
-                    <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 10 }}>
-                      Envoyez {montant(restant)} FCFA au
+                  {commission > 0 && (
+                    <div style={{
+                      marginTop: 10, background: "#fff", borderRadius: 10,
+                      border: `1px solid ${C.border}`, padding: "8px 12px", fontSize: 12.5,
+                    }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", color: C.textMuted }}>
+                        <span>Cotisation</span><span>{montant(saisi)} FCFA</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", color: C.textMuted }}>
+                        <span>Frais de service Babamoo</span><span>{montant(commission)} FCFA</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0 2px", marginTop: 3, borderTop: `1px solid ${C.border}`, fontWeight: 700, color: C.text }}>
+                        <span>À envoyer</span><span>{montant(aEnvoyer)} FCFA</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: C.textSubtle, marginTop: 4, lineHeight: 1.4 }}>
+                        Les frais de votre opérateur s'ajoutent, comme pour tout envoi.
+                      </div>
                     </div>
                   )}
-                  <DetailsMoyen moyen={choisi} fond="#fff" montantAPayer={restant} />
+                  {choisi.numero && (
+                    <div style={{ fontSize: 12, color: C.textSubtle, marginTop: 10 }}>
+                      Envoyez {montant(aEnvoyer)} FCFA au
+                    </div>
+                  )}
+                  <DetailsMoyen moyen={choisi} fond="#fff" montantAPayer={aEnvoyer} />
                 </div>
               </div>
             );
           })()}
 
           <div style={{ marginBottom: 12 }}>
-            <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>Montant payé</label>
+            <label style={{ fontSize: 12.5, fontWeight: 600, color: C.textMuted }}>
+              {commission > 0 ? "Montant de la cotisation réglée (sans les frais)" : "Montant payé"}
+            </label>
             <div style={{ position: "relative", marginTop: 6 }}>
               <input
                 type="number" inputMode="numeric" value={montantSaisi}

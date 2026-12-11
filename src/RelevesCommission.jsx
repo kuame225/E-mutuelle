@@ -1,0 +1,260 @@
+import React, { useEffect, useState } from "react";
+import { HandCoins, Loader2, Check, Copy, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import { supabase } from "./supabaseClient";
+import { useParametrage } from "./useParametrage";
+import { C, R, S } from "./theme";
+import { oublierBaremeCommission } from "./commission";
+
+/**
+ * Comptabilité — Frais de service Babamoo (côté Bureau).
+ *
+ * Les frais payés par les membres en plus de leur cotisation Mobile Money
+ * (commissions_babamoo.sql) ne font pas partie de la caisse : ils sont
+ * mis de côté, puis reversés à Babamoo une fois par mois, sur relevé.
+ *  - montant mis de côté pour le mois en cours ;
+ *  - relevés des mois écoulés : à régler, versement déclaré, réglé ;
+ *  - déclaration du versement Wave (avec sa référence) ;
+ *  - choix : frais payés par le membre, ou pris en charge par l'organisation.
+ *
+ * Ne s'affiche que si la commission est active pour l'organisation ou
+ * qu'il existe déjà des relevés. Utilise les classes cp-* de ComptabilitePage.
+ */
+export default function RelevesCommission() {
+  const { params } = useParametrage();
+  const org = params.organisation_id;
+  const [info, setInfo] = useState(null);
+  const [numero, setNumero] = useState("");
+  const [enCours, setEnCours] = useState({ montant: 0, nb: 0 });
+  const [releves, setReleves] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saisie, setSaisie] = useState(null);      // { id, reference }
+  const [envoi, setEnvoi] = useState(false);
+  const [message, setMessage] = useState(null);
+  const [copie, setCopie] = useState(false);
+
+  async function charger() {
+    if (!org) return;
+    const moisCourant = debutMois(new Date());
+    const [iRes, pRes, cRes, rRes] = await Promise.all([
+      supabase.rpc("commission_info", { p_organisation_id: org }),
+      supabase.from("commission_parametres").select("numero_reversement").maybeSingle(),
+      supabase.from("commissions").select("montant_commission")
+        .eq("organisation_id", org).eq("statut", "due").is("releve_id", null).gte("mois", moisCourant),
+      supabase.from("releves_commission").select("*")
+        .eq("organisation_id", org).order("mois", { ascending: false }).limit(24),
+    ]);
+    if (iRes.error) { setInfo(null); setLoading(false); return; }   // script pas encore exécuté
+    setInfo(Array.isArray(iRes.data) ? iRes.data[0] : iRes.data);
+    setNumero(pRes.data?.numero_reversement || "");
+    const lignes = cRes.data || [];
+    setEnCours({ montant: lignes.reduce((s, l) => s + Number(l.montant_commission || 0), 0), nb: lignes.length });
+    setReleves(rRes.data || []);
+    setLoading(false);
+  }
+
+  useEffect(() => { charger(); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function declarer() {
+    if (!saisie?.reference?.trim()) return;
+    setEnvoi(true);
+    setMessage(null);
+    const { error } = await supabase.rpc("declarer_versement_releve", {
+      p_releve: saisie.id, p_reference: saisie.reference,
+    });
+    setEnvoi(false);
+    if (error) { setMessage({ type: "err", texte: error.message }); return; }
+    setSaisie(null);
+    setMessage({ type: "ok", texte: "Versement déclaré. Babamoo confirmera sa réception." });
+    charger();
+  }
+
+  async function changerPriseEnCharge(aCharge) {
+    setMessage(null);
+    const { error } = await supabase.rpc("definir_prise_en_charge_commission", {
+      p_organisation_id: org, p_a_charge_org: aCharge,
+    });
+    if (error) { setMessage({ type: "err", texte: error.message }); return; }
+    oublierBaremeCommission(org);
+    charger();
+  }
+
+  async function copierNumero() {
+    try {
+      await navigator.clipboard.writeText(numero);
+      setCopie(true);
+      setTimeout(() => setCopie(false), 1800);
+    } catch { /* presse-papiers indisponible */ }
+  }
+
+  if (loading || !info || (!info.active && releves.length === 0)) return null;
+
+  const aRegler = releves.filter((r) => r.statut === "a_regler");
+  const totalARegler = aRegler.reduce((s, r) => s + Number(r.montant_total || 0), 0);
+
+  return (
+    <section className="cp-card cp-card-flush rc">
+      <style>{CSS}</style>
+
+      <header className="rc-tete">
+        <span className="rc-icone"><HandCoins size={18} /></span>
+        <div>
+          <h3>Frais de service Babamoo</h3>
+          <p>Payés par les membres en plus de leur cotisation Mobile Money. Ils ne font pas partie de la caisse.</p>
+        </div>
+      </header>
+
+      <div className="rc-chiffres">
+        <div>
+          <span>Mis de côté ce mois-ci</span>
+          <strong>{fcfa(enCours.montant)} F</strong>
+          <small>{enCours.nb} paiement{enCours.nb > 1 ? "s" : ""} Mobile Money</small>
+        </div>
+        <div>
+          <span>À reverser</span>
+          <strong className={totalARegler ? "is-du" : ""}>{fcfa(totalARegler)} F</strong>
+          <small>{aRegler.length ? `${aRegler.length} relevé${aRegler.length > 1 ? "s" : ""}` : "Rien en attente"}</small>
+        </div>
+      </div>
+
+      {aRegler.length > 0 && numero && (
+        <div className="rc-numero">
+          <span>Versement par Wave au <strong>{numero}</strong></span>
+          <button className="cp-btn-ghost" onClick={copierNumero}>
+            {copie ? <Check size={15} /> : <Copy size={15} />} {copie ? "Copié" : "Copier"}
+          </button>
+        </div>
+      )}
+
+      {message && <div className={`rc-message ${message.type === "err" ? "is-err" : ""}`}>{message.texte}</div>}
+
+      {releves.length > 0 && (
+        <ul className="rc-liste">
+          {releves.map((r) => (
+            <li key={r.id}>
+              <div className="rc-ligne">
+                <div className="rc-ligne-texte">
+                  <strong>Relevé de {moisLong(r.mois)}</strong>
+                  <span>{r.nb_paiements} paiement{r.nb_paiements > 1 ? "s" : ""} · {fcfa(r.montant_total)} F</span>
+                </div>
+                <Statut r={r} />
+                {r.statut === "a_regler" && saisie?.id !== r.id && (
+                  <button className="cp-btn" onClick={() => setSaisie({ id: r.id, reference: "" })}>J'ai versé</button>
+                )}
+              </div>
+              {saisie?.id === r.id && (
+                <div className="rc-saisie">
+                  <input
+                    className="cp-input"
+                    autoFocus
+                    placeholder="Référence de la transaction Wave"
+                    value={saisie.reference}
+                    onChange={(e) => setSaisie({ ...saisie, reference: e.target.value })}
+                  />
+                  <button className="cp-btn" onClick={declarer} disabled={envoi || !saisie.reference.trim()}>
+                    {envoi ? <Loader2 size={15} className="rc-spin" /> : <Check size={15} />} Valider
+                  </button>
+                  <button className="cp-btn-ghost" onClick={() => setSaisie(null)}>Annuler</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <label className="rc-option">
+        <input
+          type="checkbox"
+          checked={!!info.a_charge_org}
+          onChange={(e) => changerPriseEnCharge(e.target.checked)}
+        />
+        <span>
+          <strong>L'organisation prend les frais à sa charge</strong>
+          <small>
+            Les membres paient alors leur cotisation seule ; les frais restent dus à Babamoo
+            sur le relevé du mois. Réservé à l'administrateur.
+          </small>
+        </span>
+      </label>
+    </section>
+  );
+}
+
+function Statut({ r }) {
+  if (r.statut === "regle") {
+    return <span className="rc-statut is-ok"><CheckCircle2 size={14} /> Réglé</span>;
+  }
+  if (r.statut === "declare") {
+    return <span className="rc-statut is-attente" title={r.reference ? `Réf. ${r.reference}` : undefined}>
+      <Clock size={14} /> Versement déclaré
+    </span>;
+  }
+  return <span className="rc-statut is-du"><AlertCircle size={14} /> À régler</span>;
+}
+
+/* ---------------- Utilitaires ---------------- */
+
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
+  "août", "septembre", "octobre", "novembre", "décembre"];
+
+function debutMois(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+function moisLong(iso) {
+  const m = /^(\d{4})-(\d{2})/.exec(iso || "");
+  return m ? `${MOIS[parseInt(m[2], 10) - 1]} ${m[1]}` : "—";
+}
+
+function fcfa(n) {
+  return Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+const CSS = `
+.rc-tete{ display:flex; gap:12px; align-items:flex-start; padding:${S.lg}px; border-bottom:1px solid ${C.border}; }
+.rc-tete h3{ margin:0; font-size:15.5px; font-weight:600; letter-spacing:-.01em; }
+.rc-tete p{ margin:3px 0 0; font-size:12.5px; color:${C.textSubtle}; line-height:1.45; }
+.rc-icone{
+  width:38px; height:38px; border-radius:${R.md}px; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center;
+  background:${C.accentSoft}; color:${C.accent};
+}
+.rc-chiffres{ display:grid; grid-template-columns:1fr 1fr; gap:1px; background:${C.border}; border-bottom:1px solid ${C.border}; }
+.rc-chiffres > div{ background:${C.surface}; padding:12px ${S.lg}px; }
+.rc-chiffres span{ display:block; font-size:12px; color:${C.textSubtle}; }
+.rc-chiffres strong{ display:block; font-size:18px; margin-top:3px; letter-spacing:-.01em; }
+.rc-chiffres strong.is-du{ color:${C.warning}; }
+.rc-chiffres small{ display:block; font-size:11.5px; color:${C.textSubtle}; margin-top:2px; }
+.rc-numero{
+  display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+  margin:${S.md}px ${S.lg}px 0; padding:10px 12px; border-radius:10px;
+  background:${C.primarySoft}; font-size:13px; color:${C.textMuted};
+}
+.rc-numero strong{ color:${C.text}; }
+.rc-numero .cp-btn-ghost{ padding:6px 10px; font-size:12.5px; }
+.rc-message{
+  margin:${S.md}px ${S.lg}px 0; padding:10px 12px; border-radius:10px; font-size:12.5px;
+  background:${C.successSoft}; color:${C.success};
+}
+.rc-message.is-err{ background:${C.dangerSoft}; color:${C.danger}; }
+.rc-liste{ list-style:none; margin:${S.md}px 0 0; padding:0; border-top:1px solid ${C.border}; }
+.rc-liste li{ border-bottom:1px solid ${C.border}; padding:12px ${S.lg}px; }
+.rc-ligne{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.rc-ligne-texte{ flex:1; min-width:160px; }
+.rc-ligne-texte strong{ display:block; font-size:14px; font-weight:600; }
+.rc-ligne-texte span{ display:block; font-size:12.5px; color:${C.textSubtle}; margin-top:2px; }
+.rc-ligne .cp-btn{ padding:8px 14px; font-size:13px; }
+.rc-statut{ display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; border-radius:999px; padding:4px 10px; }
+.rc-statut.is-ok{ background:${C.successSoft}; color:${C.success}; }
+.rc-statut.is-attente{ background:${C.primarySoft}; color:${C.primary}; }
+.rc-statut.is-du{ background:${C.warningSoft}; color:${C.warning}; }
+.rc-saisie{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.rc-saisie .cp-input{ flex:1; min-width:200px; }
+.rc-saisie .cp-btn, .rc-saisie .cp-btn-ghost{ padding:9px 14px; font-size:13px; }
+.rc-saisie .cp-btn:disabled{ opacity:.55; cursor:not-allowed; }
+.rc-option{ display:flex; gap:10px; align-items:flex-start; padding:${S.md}px ${S.lg}px ${S.lg}px; cursor:pointer; }
+.rc-option input{ width:17px; height:17px; margin-top:2px; accent-color:${C.primary}; flex-shrink:0; }
+.rc-option strong{ display:block; font-size:13.5px; font-weight:600; }
+.rc-option small{ display:block; font-size:12px; color:${C.textSubtle}; margin-top:2px; line-height:1.45; }
+.rc-spin{ animation:rc-tourne .9s linear infinite; }
+@keyframes rc-tourne{ to{ transform:rotate(360deg); } }
+`;

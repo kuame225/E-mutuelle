@@ -437,6 +437,7 @@ export default function DeclarationsPaiementPage() {
           membre={confirmationCible.membre}
           onClose={apresFermetureModal}
           onSuccess={() => {}}
+          modeInitial={confirmationCible.declaration.moyens_paiement?.type}
         />
       )}
 

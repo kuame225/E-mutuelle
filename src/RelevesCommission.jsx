@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { HandCoins, Loader2, Check, Copy, Clock, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
+import { HandCoins, Loader2, Check, Copy, Clock, CheckCircle2, AlertCircle, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import QRCode from "qrcode";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import { C, R, S } from "./theme";
@@ -25,13 +26,15 @@ export default function RelevesCommission() {
   const org = params.organisation_id;
   const [info, setInfo] = useState(null);
   const [numero, setNumero] = useState("");
+  const [lien, setLien] = useState("");          // lien de paiement Wave de Babamoo
+  const [qr, setQr] = useState(null);
   const [enCours, setEnCours] = useState({ montant: 0, nb: 0 });
   const [releves, setReleves] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saisie, setSaisie] = useState(null);      // { id, reference }
   const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState(null);
-  const [copie, setCopie] = useState(false);
+  const [copie, setCopie] = useState(null);       // "numero" | "montant"
   const [limite, setLimite] = useState(PAR_TRANCHE);
   const [replie, basculer] = useRepli("frais_service_babamoo");
 
@@ -40,7 +43,7 @@ export default function RelevesCommission() {
     const moisCourant = debutMois(new Date());
     const [iRes, pRes, cRes, rRes] = await Promise.all([
       supabase.rpc("commission_info", { p_organisation_id: org }),
-      supabase.from("commission_parametres").select("numero_reversement").maybeSingle(),
+      supabase.from("commission_parametres").select("*").maybeSingle(),
       supabase.from("commissions").select("montant_commission")
         .eq("organisation_id", org).eq("statut", "due").is("releve_id", null).gte("mois", moisCourant),
       supabase.from("releves_commission").select("*")
@@ -49,6 +52,7 @@ export default function RelevesCommission() {
     if (iRes.error) { setInfo(null); setLoading(false); return; }   // script pas encore exécuté
     setInfo(Array.isArray(iRes.data) ? iRes.data[0] : iRes.data);
     setNumero(pRes.data?.numero_reversement || "");
+    setLien(/^https:\/\/pay\.wave\.com\//.test(pRes.data?.lien_reversement || "") ? pRes.data.lien_reversement : "");
     const lignes = cRes.data || [];
     setEnCours({ montant: lignes.reduce((s, l) => s + Number(l.montant_commission || 0), 0), nb: lignes.length });
     setReleves(rRes.data || []);
@@ -56,6 +60,14 @@ export default function RelevesCommission() {
   }
 
   useEffect(() => { charger(); }, [org]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // QR code du lien Wave : à scanner avec le téléphone quand le Bureau
+  // travaille sur ordinateur.
+  useEffect(() => {
+    if (!lien) { setQr(null); return; }
+    QRCode.toDataURL(lien, { margin: 1, width: 360, errorCorrectionLevel: "M" })
+      .then(setQr).catch(() => setQr(null));
+  }, [lien]);
 
   async function declarer() {
     if (!saisie?.reference?.trim()) return;
@@ -81,11 +93,11 @@ export default function RelevesCommission() {
     charger();
   }
 
-  async function copierNumero() {
+  async function copier(quoi, texte) {
     try {
-      await navigator.clipboard.writeText(numero);
-      setCopie(true);
-      setTimeout(() => setCopie(false), 1800);
+      await navigator.clipboard.writeText(texte);
+      setCopie(quoi);
+      setTimeout(() => setCopie(null), 1800);
     } catch { /* presse-papiers indisponible */ }
   }
 
@@ -124,14 +136,36 @@ export default function RelevesCommission() {
         </div>
       </div>
 
+      {aRegler.length > 0 && lien && (
+        <div className="rc-payer">
+          <div className="rc-payer-texte">
+            <strong>Régler {fcfa(totalARegler)} F à Babamoo par Wave</strong>
+            <div className="rc-payer-montant">
+              <span>Montant à saisir dans Wave : <b>{fcfa(totalARegler)} F</b></span>
+              <button className="cp-btn-ghost" onClick={() => copier("montant", String(Math.round(totalARegler)))}>
+                {copie === "montant" ? <Check size={15} /> : <Copy size={15} />} {copie === "montant" ? "Copié" : "Copier"}
+              </button>
+            </div>
+            <a className="cp-btn rc-wave" href={lien} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={16} /> Payer avec Wave
+            </a>
+            <small>
+              <span className="rc-sur-ordi">Sur ordinateur : scannez le QR code avec l'application Wave de votre téléphone. </span>
+              Une fois le paiement fait, revenez cliquer « J'ai versé » sur le relevé et indiquez la référence Wave.
+            </small>
+          </div>
+          {qr && <img className="rc-qr" src={qr} alt="QR code Wave de Babamoo" />}
+        </div>
+      )}
+
       {numero && (
         <div className="rc-numero">
           <span>
             {aRegler.length > 0 ? "Versement par Wave au " : "Les frais se reversent chaque mois par Wave au "}
             <strong>{numero}</strong>
           </span>
-          <button className="cp-btn-ghost" onClick={copierNumero}>
-            {copie ? <Check size={15} /> : <Copy size={15} />} {copie ? "Copié" : "Copier"}
+          <button className="cp-btn-ghost" onClick={() => copier("numero", numero)}>
+            {copie === "numero" ? <Check size={15} /> : <Copy size={15} />} {copie === "numero" ? "Copié" : "Copier"}
           </button>
         </div>
       )}
@@ -249,6 +283,23 @@ const CSS = `
   background:${C.primarySoft}; font-size:13px; color:${C.textMuted};
 }
 .rc-numero strong{ color:${C.text}; }
+.rc-payer{
+  display:flex; gap:${S.lg}px; align-items:center; justify-content:space-between;
+  margin:${S.md}px ${S.lg}px 0; padding:14px; border-radius:12px;
+  border:1.5px solid ${C.warning}; background:${C.warningSoft};
+}
+.rc-payer-texte{ flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
+.rc-payer-texte > strong{ font-size:14.5px; }
+.rc-payer-montant{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px; color:${C.textMuted}; }
+.rc-payer-montant b{ color:${C.text}; }
+.rc-payer-montant .cp-btn-ghost{ padding:5px 10px; font-size:12.5px; background:${C.surface}; }
+.rc-wave{ display:inline-flex; align-items:center; gap:7px; text-decoration:none; padding:10px 16px; font-size:14px; }
+.rc-payer small{ font-size:12px; color:${C.textSubtle}; line-height:1.45; }
+.rc-qr{ width:132px; height:132px; flex-shrink:0; border-radius:10px; background:#fff; padding:6px; box-sizing:border-box; }
+@media (max-width:640px){
+  .rc-qr, .rc-sur-ordi{ display:none; }   /* on ne scanne pas son propre écran */
+  .rc-wave{ align-self:stretch; justify-content:center; }
+}
 .rc-numero .cp-btn-ghost{ padding:6px 10px; font-size:12.5px; }
 .rc-message{
   margin:${S.md}px ${S.lg}px 0; padding:10px 12px; border-radius:10px; font-size:12.5px;

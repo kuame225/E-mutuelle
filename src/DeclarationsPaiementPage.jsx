@@ -8,6 +8,7 @@ import { useParametrage } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import PaiementModal from "./PaiementModal";
+import { modeAvecCommission } from "./commission";
 
 function montant(v) {
   return (v || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -56,6 +57,10 @@ export default function DeclarationsPaiementPage() {
   const [confirmationCible, setConfirmationCible] = useState(null); // { declaration, cotisation, membre }
   const [confirmationGroupee, setConfirmationGroupee] = useState(null); // { declaration, cotisations }
   const [rejetCible, setRejetCible] = useState(null);
+  // Déclaration Mobile Money dont l'échéance a déjà été enregistrée ailleurs
+  const [dejaRegle, setDejaRegle] = useState(null); // { declaration, texte }
+  const [especesReelles, setEspecesReelles] = useState(false);
+  const [motifEspeces, setMotifEspeces] = useState("");
   const [motifRejet, setMotifRejet] = useState("");
   const [enCours, setEnCours] = useState(false);
   const [message, setMessage] = useState(null);
@@ -99,8 +104,69 @@ export default function DeclarationsPaiementPage() {
 
     if (!res.error && res.data?.membre_id) {
       prevenirMembre(res.data, statut, extra.motif_rejet);
+      if (statut === "confirmee") signalerCorrectionMode(id, res.data);
     }
     return res;
+  }
+
+  // Mode corrigé par le Bureau (avec motif) : le membre en est informé,
+  // pour qu'il puisse réagir si ce n'est pas ce qu'il a fait.
+  async function signalerCorrectionMode(declarationId, decl) {
+    try {
+      const { data } = await supabase
+        .from("changements_mode")
+        .select("mode_declare, mode_enregistre, motif")
+        .eq("declaration_id", declarationId)
+        .eq("origine", "justifie")
+        .order("le", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!data) return;
+      const de = TYPES_LABEL[data.mode_declare] || data.mode_declare;
+      const vers = data.mode_enregistre === "cash" ? "en espèces" : `par ${TYPES_LABEL[data.mode_enregistre] || data.mode_enregistre}`;
+      notifierMembre(decl.membre_id, {
+        type: "systeme",
+        titre: "Mode de paiement corrigé",
+        message: `Votre paiement de ${montant(decl.montant)} FCFA déclaré par ${de} a été enregistré ${vers}. `
+          + `Motif : ${data.motif}. Si ce n'est pas exact, contactez ${mot("bureau_le")}.`,
+        url: "/",
+        organisationId: decl.organisation_id || params.organisation_id,
+      }).catch((e) => console.warn("[Paiements déclarés] correction de mode :", e));
+    } catch { /* table absente : script pas encore exécuté */ }
+  }
+
+  // Échéance déjà enregistrée ailleurs (ex. saisie en espèces dans
+  // Cotisations). Pour une déclaration Mobile Money, le serveur garde les
+  // frais Babamoo sauf correction motivée : on le dit avant de confirmer.
+  async function confirmerDejaRegle(d, texte) {
+    if (modeAvecCommission(d.moyens_paiement?.type)) {
+      setEspecesReelles(false);
+      setMotifEspeces("");
+      setDejaRegle({ declaration: d, texte });
+      return { attente: true };
+    }
+    const { error } = await marquerTraitee(d.id, "confirmee");
+    if (error) { setMessage({ type: "err", texte: error.message }); return {}; }
+    notifier(texte);
+    charger();
+    return {};
+  }
+
+  async function validerDejaRegle() {
+    const { declaration: d, texte } = dejaRegle;
+    setEnCours(true);
+    if (especesReelles) {
+      const { error } = await supabase.rpc("justifier_changement_mode", {
+        p_declaration: d.id, p_mode: "cash", p_motif: motifEspeces.trim(),
+      });
+      if (error) { setEnCours(false); setMessage({ type: "err", texte: error.message }); return; }
+    }
+    const { error } = await marquerTraitee(d.id, "confirmee");
+    setEnCours(false);
+    setDejaRegle(null);
+    if (error) { setMessage({ type: "err", texte: error.message }); return; }
+    notifier(texte);
+    charger();
   }
 
   function prevenirMembre(decl, statut, motif) {
@@ -176,11 +242,8 @@ export default function DeclarationsPaiementPage() {
       // d'ouvrir un récapitulatif qui n'aurait plus de sens et pourrait
       // rappeler l'RPC sur des cotisations déjà pleines.
       if (resteTotal <= 0) {
-        const { error: majErr } = await marquerTraitee(d.id, "confirmee");
+        await confirmerDejaRegle(d, "Ces échéances étaient déjà réglées — déclaration confirmée.");
         setEnCours(false);
-        if (majErr) { setMessage({ type: "err", texte: majErr.message }); return; }
-        notifier("Ces échéances étaient déjà réglées — déclaration confirmée.");
-        charger();
         return;
       }
 
@@ -223,11 +286,8 @@ export default function DeclarationsPaiementPage() {
     // confirmation automatique — la déclaration resterait bloquée "en
     // attente" indéfiniment. On la confirme donc directement, sans modal.
     if (Number(cotisation.montant_paye) >= Number(cotisation.montant_du)) {
-      const { error: majErr } = await marquerTraitee(d.id, "confirmee");
+      await confirmerDejaRegle(d, "Cette échéance était déjà réglée — déclaration confirmée.");
       setEnCours(false);
-      if (majErr) { setMessage({ type: "err", texte: majErr.message }); return; }
-      notifier("Cette échéance était déjà réglée — déclaration confirmée.");
-      charger();
       return;
     }
 
@@ -438,6 +498,7 @@ export default function DeclarationsPaiementPage() {
           onClose={apresFermetureModal}
           onSuccess={() => {}}
           modeInitial={confirmationCible.declaration.moyens_paiement?.type}
+          declarationId={confirmationCible.declaration.id}
         />
       )}
 
@@ -483,6 +544,55 @@ export default function DeclarationsPaiementPage() {
                 style={{ flex: 2, background: C.success, color: "#fff" }}
                 onClick={confirmerGroupee}
                 disabled={enCours}
+              >
+                {enCours ? <><Loader2 size={16} className="dp-spin" /> Enregistrement…</> : "Confirmer"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dejaRegle && (
+        <div className="dp-overlay" onClick={() => !enCours && setDejaRegle(null)}>
+          <div className="dp-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="dp-modal-titre">Échéance déjà enregistrée</h3>
+            <p style={{ fontSize: 13.5, lineHeight: 1.55, color: C.textMuted, margin: "0 0 12px" }}>
+              {dejaRegle.declaration.membres?.nom || "Le membre"} a déclaré un paiement de{" "}
+              <strong>{montant(dejaRegle.declaration.montant)} FCFA</strong> par{" "}
+              <strong>{TYPES_LABEL[dejaRegle.declaration.moyens_paiement?.type] || "Mobile Money"}</strong>,
+              mais l'échéance a déjà été enregistrée. Si elle l'a été dans un autre mode, les frais de service
+              Babamoo restent comptés comme pour un paiement {TYPES_LABEL[dejaRegle.declaration.moyens_paiement?.type] || "Mobile Money"}.
+            </p>
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, cursor: "pointer", marginBottom: 10 }}>
+              <input
+                type="checkbox"
+                checked={especesReelles}
+                onChange={(e) => setEspecesReelles(e.target.checked)}
+                style={{ marginTop: 3, accentColor: C.primary }}
+              />
+              <span>Le membre a réellement payé en espèces (il s'est trompé en déclarant)</span>
+            </label>
+            {especesReelles && (
+              <div className="dp-champ">
+                <label className="dp-label" htmlFor="dp-motif-especes">
+                  Motif <span className="dp-opt">— obligatoire, le membre en sera informé</span>
+                </label>
+                <textarea
+                  id="dp-motif-especes" rows={2} className="dp-fld"
+                  value={motifEspeces} onChange={(e) => setMotifEspeces(e.target.value)}
+                  placeholder="Ex. : argent remis en main propre au trésorier le 10/12"
+                />
+              </div>
+            )}
+            <div className="dp-modal-actions">
+              <button className="dp-mbtn dp-mbtn-ghost" onClick={() => setDejaRegle(null)} disabled={enCours}>
+                Annuler
+              </button>
+              <button
+                className="dp-mbtn"
+                style={{ flex: 2, background: C.success, color: "#fff" }}
+                onClick={validerDejaRegle}
+                disabled={enCours || (especesReelles && motifEspeces.trim().length < 10)}
               >
                 {enCours ? <><Loader2 size={16} className="dp-spin" /> Enregistrement…</> : "Confirmer"}
               </button>

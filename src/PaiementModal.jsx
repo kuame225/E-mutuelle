@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X, Smartphone, Banknote, Check, Loader2, Download, Receipt } from "lucide-react";
+import { X, Smartphone, Banknote, Check, Loader2, Download, Receipt, Lock } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { genererRecu } from "./RecuPaiement";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
@@ -22,12 +22,23 @@ const MODES = [
  * rappelle le paiement et son numéro de reçu officiel ; le reçu PDF porte
  * le vrai paiement (numéro, QR code de vérification).
  */
-export default function PaiementModal({ cotisation, membre, onClose, onSuccess, modeInitial }) {
+export default function PaiementModal({ cotisation, membre, onClose, onSuccess, modeInitial, declarationId }) {
   const { params } = useParametrage();
   const resteAPayer = cotisation.montant_du - cotisation.montant_paye;
   const [mode, setMode] = useState(
     MODES.some((m) => m.id === modeInitial) ? modeInitial : "cash"
   );
+
+  // Paiement déclaré par le membre en Mobile Money : le mode est verrouillé.
+  // Le Bureau peut le corriger (le membre s'est trompé), mais avec un motif,
+  // inscrit au journal (controle_modes_paiement.sql) et signalé au membre.
+  // Sans motif, le serveur compte de toute façon les frais Babamoo.
+  const modeVerrouille = !!declarationId && modeAvecCommission(modeInitial)
+    && MODES.some((m) => m.id === modeInitial);
+  const [correction, setCorrection] = useState(false);
+  const [motif, setMotif] = useState("");
+  const modeChange = modeVerrouille && mode !== modeInitial;
+  const motifValide = !modeChange || motif.trim().length >= 10;
 
   // Commission Babamoo sur les paiements Mobile Money (jamais en espèces) :
   // elle s'enregistre toute seule, il s'agit ici d'informer le trésorier.
@@ -54,9 +65,22 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess, 
   const modeChoisi = MODES.find((m) => m.id === mode);
 
   async function handlePayer() {
-    if (!montantValide || loading) return;
+    if (!montantValide || !motifValide || loading) return;
     setLoading(true);
     setError("");
+
+    // La justification est enregistrée avant le paiement : c'est elle que
+    // le serveur consulte à la confirmation de la déclaration.
+    if (modeChange) {
+      const { error: errJust } = await supabase.rpc("justifier_changement_mode", {
+        p_declaration: declarationId, p_mode: mode, p_motif: motif.trim(),
+      });
+      if (errJust) {
+        setLoading(false);
+        setError(errJust.message);
+        return;
+      }
+    }
 
     const { data: retour, error } = await supabase.rpc("enregistrer_paiement", {
       p_cotisation_id: cotisation.id,
@@ -247,6 +271,21 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess, 
 
             {/* Mode de paiement */}
             <div className="pm-etiquette">Mode de paiement</div>
+            {modeVerrouille && !correction ? (
+              <div className="pm-verrou">
+                <div className="pm-mode is-actif is-large pm-mode-fixe">
+                  <span className="pm-mode-icone"><Smartphone size={17} /></span>
+                  <span className="pm-mode-texte">
+                    <strong>{MODES.find((m) => m.id === modeInitial).label}</strong>
+                    <small>Mode déclaré par le membre</small>
+                  </span>
+                  <Lock size={15} className="pm-mode-coche" />
+                </div>
+                <button type="button" className="pm-lien" onClick={() => setCorrection(true)}>
+                  Le membre a payé autrement ?
+                </button>
+              </div>
+            ) : (
             <div className="pm-modes">
               {MODES.map((m) => (
                 <button
@@ -265,6 +304,25 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess, 
                 </button>
               ))}
             </div>
+            )}
+
+            {modeChange && (
+              <div className="pm-champ pm-correction">
+                <label htmlFor="pm-motif">
+                  Motif de la correction ({MODES.find((m) => m.id === modeInitial).label} → {modeChoisi?.label})
+                </label>
+                <textarea
+                  id="pm-motif"
+                  rows={2}
+                  value={motif}
+                  onChange={(e) => setMotif(e.target.value)}
+                  placeholder="Ex. : le membre a finalement remis l'argent en main propre au trésorier"
+                />
+                <small>
+                  Le membre sera prévenu de la correction, et elle reste visible dans le journal.
+                </small>
+              </div>
+            )}
 
             {commission > 0 && montantValide && (
               <div className="pm-commission">
@@ -281,7 +339,7 @@ export default function PaiementModal({ cotisation, membre, onClose, onSuccess, 
 
             {error && <div className="pm-erreur">{error}</div>}
 
-            <button className="pm-bouton" disabled={loading || !montantValide} onClick={handlePayer}>
+            <button className="pm-bouton" disabled={loading || !montantValide || !motifValide} onClick={handlePayer}>
               {loading
                 ? <><Loader2 size={17} className="pm-spin" /> Enregistrement…</>
                 : <>Confirmer — {fcfa(montant)} FCFA</>}
@@ -413,6 +471,21 @@ const CSS = `
 .pm-mode-texte strong{ display:block; font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pm-mode-texte small{ display:block; font-size:11.5px; color:${C.textSubtle}; }
 .pm-mode-coche{ margin-left:auto; color:${C.primary}; flex-shrink:0; }
+
+/* Mode verrouillé (paiement déclaré par le membre) */
+.pm-verrou{ margin-bottom:${S.lg}px; }
+.pm-mode-fixe{ width:100%; box-sizing:border-box; cursor:default; }
+.pm-lien{
+  display:inline-block; margin-top:8px; border:none; background:none; padding:2px 0;
+  color:${C.primary}; font-family:inherit; font-size:12.5px; font-weight:600; cursor:pointer;
+  text-decoration:underline; text-underline-offset:2px;
+}
+.pm-correction textarea{
+  width:100%; box-sizing:border-box; border:1.5px solid ${C.warning}; border-radius:${R.md}px;
+  padding:10px 12px; font-family:inherit; font-size:13.5px; color:${C.text}; resize:vertical; outline:none;
+}
+.pm-correction textarea:focus{ box-shadow:${SHADOW.focus}; }
+.pm-correction small{ display:block; font-size:11.5px; color:${C.textSubtle}; margin-top:4px; }
 
 /* Commission */
 .pm-commission{

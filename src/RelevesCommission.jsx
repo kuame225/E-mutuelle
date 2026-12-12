@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { HandCoins, Loader2, Check, Copy, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import { HandCoins, Loader2, Check, Copy, Clock, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import { C, R, S } from "./theme";
 import { oublierBaremeCommission } from "./commission";
+import { useRepli, PlusDeLignes, PAR_TRANCHE } from "./repli";
 
 /**
  * Comptabilité — Frais de service Babamoo (côté Bureau).
@@ -31,6 +32,8 @@ export default function RelevesCommission() {
   const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState(null);
   const [copie, setCopie] = useState(false);
+  const [limite, setLimite] = useState(PAR_TRANCHE);
+  const [replie, basculer] = useRepli("frais_service_babamoo");
 
   async function charger() {
     if (!org) return;
@@ -97,11 +100,16 @@ export default function RelevesCommission() {
 
       <header className="rc-tete">
         <span className="rc-icone"><HandCoins size={18} /></span>
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <h3>Frais de service Babamoo</h3>
           <p>Payés par les membres en plus de leur cotisation Mobile Money. Ils ne font pas partie de la caisse.</p>
         </div>
+        <button className="cp-repli" onClick={basculer} aria-expanded={!replie}>
+          {replie ? <>Afficher <ChevronDown size={15} /></> : <>Réduire <ChevronUp size={15} /></>}
+        </button>
       </header>
+
+      {!replie && (<>
 
       <div className="rc-chiffres">
         <div>
@@ -116,9 +124,12 @@ export default function RelevesCommission() {
         </div>
       </div>
 
-      {aRegler.length > 0 && numero && (
+      {numero && (
         <div className="rc-numero">
-          <span>Versement par Wave au <strong>{numero}</strong></span>
+          <span>
+            {aRegler.length > 0 ? "Versement par Wave au " : "Les frais se reversent chaque mois par Wave au "}
+            <strong>{numero}</strong>
+          </span>
           <button className="cp-btn-ghost" onClick={copierNumero}>
             {copie ? <Check size={15} /> : <Copy size={15} />} {copie ? "Copié" : "Copier"}
           </button>
@@ -129,7 +140,7 @@ export default function RelevesCommission() {
 
       {releves.length > 0 && (
         <ul className="rc-liste">
-          {releves.map((r) => (
+          {releves.slice(0, limite).map((r) => (
             <li key={r.id}>
               <div className="rc-ligne">
                 <div className="rc-ligne-texte">
@@ -160,6 +171,13 @@ export default function RelevesCommission() {
           ))}
         </ul>
       )}
+      <PlusDeLignes
+        affichees={Math.min(limite, releves.length)}
+        total={releves.length}
+        onPlus={() => setLimite((l) => l + PAR_TRANCHE)}
+        onTout={() => setLimite(releves.length)}
+        onMoins={() => setLimite(PAR_TRANCHE)}
+      />
 
       <label className="rc-option">
         <input
@@ -175,6 +193,7 @@ export default function RelevesCommission() {
           </small>
         </span>
       </label>
+      </>)}
     </section>
   );
 }

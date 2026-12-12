@@ -3,12 +3,14 @@ import {
   TrendingUp, TrendingDown, Wallet, Download, RefreshCw,
   ArrowUpRight, ArrowDownRight, Banknote, Smartphone, Search, Receipt, Ticket,
   HandCoins, Lock, Unlock, CalendarCheck, FileText, AlertTriangle, History, X, Loader2,
+  ChevronDown, ChevronUp,
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import RegistreRecus from "./RegistreRecus";
 import RelevesCommission from "./RelevesCommission";
+import { useRepli, PlusDeLignes, PAR_TRANCHE } from "./repli";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const FILTRES = [
@@ -33,6 +35,8 @@ export default function ComptabilitePage() {
   const [annee, setAnnee] = useState(ANNEE_COURANTE);
   const [periode, setPeriode] = useState("toutes");
   const [filtre, setFiltre] = useState("tout");
+  const [limiteOps, setLimiteOps] = useState(PAR_TRANCHE);
+  const [journalReplie, basculerJournal] = useRepli("journal_comptable");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -281,6 +285,11 @@ export default function ComptabilitePage() {
     if (query && !o.libelle.toLowerCase().includes(query.toLowerCase().trim())) return false;
     return true;
   });
+
+  // Nouveau filtre : on repart des 10 opérations les plus récentes
+  const cleSelection = `${annee}|${periode}|${filtre}|${query}`;
+  useEffect(() => { setLimiteOps(PAR_TRANCHE); }, [cleSelection]);
+  const opsAffichees = visibles.slice(0, limiteOps);
 
   // Totaux de la sélection courante
   const selE = visibles.filter((o) => o.sens === "entree").reduce((s, o) => s + o.montant, 0);
@@ -752,13 +761,18 @@ export default function ComptabilitePage() {
       <section className="cp-card cp-card-flush">
         <header className="cp-journal-head">
           <span>{visibles.length} opération{visibles.length > 1 ? "s" : ""}</span>
-          <span className="cp-journal-totaux">
-            <em className="is-in">+ {montant(selE)}</em>
-            <em className="is-out">− {montant(selS)}</em>
+          <span className="cp-journal-droite">
+            <span className="cp-journal-totaux">
+              <em className="is-in">+ {montant(selE)}</em>
+              <em className="is-out">− {montant(selS)}</em>
+            </span>
+            <button className="cp-repli" onClick={basculerJournal} aria-expanded={!journalReplie}>
+              {journalReplie ? <>Afficher <ChevronDown size={15} /></> : <>Réduire <ChevronUp size={15} /></>}
+            </button>
           </span>
         </header>
 
-        {visibles.length === 0 ? (
+        {journalReplie ? null : visibles.length === 0 ? (
           <div className="cp-vide">
             <Wallet size={34} color={PALETTE.grey300} />
             <div className="cp-vide-titre">Aucune opération</div>
@@ -767,8 +781,9 @@ export default function ComptabilitePage() {
             </div>
           </div>
         ) : (
+          <>
           <ul className="cp-ops">
-            {visibles.map((o) => (
+            {opsAffichees.map((o) => (
               <li key={o.id} className="cp-op">
                 <span className={`cp-op-icon ${o.sens === "entree" ? "is-in" : "is-out"}`}>
                   {o.sens === "entree" ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
@@ -787,6 +802,14 @@ export default function ComptabilitePage() {
               </li>
             ))}
           </ul>
+          <PlusDeLignes
+            affichees={opsAffichees.length}
+            total={visibles.length}
+            onPlus={() => setLimiteOps((l) => l + PAR_TRANCHE)}
+            onTout={() => setLimiteOps(visibles.length)}
+            onMoins={() => setLimiteOps(PAR_TRANCHE)}
+          />
+          </>
         )}
       </section>
 
@@ -1255,6 +1278,27 @@ const CSS = `
 }
 .cp-btn-ghost:hover{ color:${C.primary}; border-color:${C.primary}; }
 
+/* ---- Sections repliables et « afficher plus » (aussi utilisés par
+        RelevesCommission et RegistreRecus) ---- */
+.cp-repli{
+  display:inline-flex; align-items:center; gap:4px; border:1px solid ${C.border};
+  background:${C.surface}; color:${C.textMuted}; border-radius:999px;
+  padding:5px 10px 5px 12px; font-family:inherit; font-size:12px; font-weight:600; cursor:pointer;
+  white-space:nowrap;
+}
+.cp-repli:hover{ color:${C.primary}; border-color:${C.primary}; }
+.cp-plus{
+  display:flex; align-items:center; justify-content:space-between; gap:${S.sm}px; flex-wrap:wrap;
+  padding:10px ${S.lg}px; border-top:1px solid ${C.border}; background:${C.bg};
+  font-size:12.5px; color:${C.textSubtle};
+}
+.cp-plus-actions{ display:flex; gap:6px; }
+.cp-plus button{
+  border:none; background:none; color:${C.primary}; font-family:inherit;
+  font-size:12.5px; font-weight:600; cursor:pointer; padding:4px 6px; border-radius:6px;
+}
+.cp-plus button:hover{ background:${C.primarySoft}; }
+
 /* ---- Journal ---- */
 .cp-journal-head{
   display:flex; align-items:center; justify-content:space-between;
@@ -1262,6 +1306,7 @@ const CSS = `
   border-bottom:1px solid ${C.border};
   font-size:13px; color:${C.textSubtle}; font-weight:600;
 }
+.cp-journal-droite{ display:flex; align-items:center; gap:${S.md}px; }
 .cp-journal-totaux{ display:flex; gap:${S.lg}px; }
 .cp-journal-totaux em{ font-style:normal; font-weight:700; }
 .cp-journal-totaux .is-in{ color:${C.success}; }

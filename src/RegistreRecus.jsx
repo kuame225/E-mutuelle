@@ -3,6 +3,7 @@ import {
   Receipt, Search, Download, FileSpreadsheet, RefreshCw, ShieldCheck, AlertTriangle,
   ChevronDown, ChevronUp, Loader2, Printer,
 } from "lucide-react";
+import { useRepli, PlusDeLignes, PAR_TRANCHE } from "./repli";
 import { supabase } from "./supabaseClient";
 import { useParametrage } from "./useParametrage";
 import { C, R, S } from "./theme";
@@ -22,7 +23,6 @@ import { genererRecu } from "./RecuPaiement";
  *
  * Utilise les classes cp-* de ComptabilitePage (même feuille de style).
  */
-const PAR_PAGE = 50;
 
 export default function RegistreRecus({ annee: anneeComptable }) {
   const { params } = useParametrage();
@@ -34,11 +34,12 @@ export default function RegistreRecus({ annee: anneeComptable }) {
   const [erreur, setErreur] = useState("");
   const [query, setQuery] = useState("");
   const [statut, setStatut] = useState("tous");
-  const [limite, setLimite] = useState(PAR_PAGE);
+  const [limite, setLimite] = useState(PAR_TRANCHE);
   const [ouvert, setOuvert] = useState(null);
   const [editions, setEditions] = useState({});  // recu_id → [{par, le}]
   const [enCours, setEnCours] = useState(null);
   const [export_, setExport] = useState(false);
+  const [replie, basculerRepli] = useRepli("registre_recus");
 
   // Suit l'exercice choisi dans la page Comptabilité
   useEffect(() => {
@@ -71,7 +72,7 @@ export default function RegistreRecus({ annee: anneeComptable }) {
     setNoms(carte);
     setOuvert(null);
     setEditions({});
-    setLimite(PAR_PAGE);
+    setLimite(PAR_TRANCHE);
     setLoading(false);
   }
 
@@ -194,10 +195,13 @@ export default function RegistreRecus({ annee: anneeComptable }) {
           <button className="cp-btn" onClick={exporterExcel} disabled={export_ || !recus.length}>
             {export_ ? <Loader2 size={16} className="rr-spin" /> : <FileSpreadsheet size={16} />} Excel
           </button>
+          <button className="cp-repli" onClick={basculerRepli} aria-expanded={!replie}>
+            {replie ? <>Afficher <ChevronDown size={15} /></> : <>Réduire <ChevronUp size={15} /></>}
+          </button>
         </div>
       </header>
 
-      {loading ? (
+      {replie ? null : loading ? (
         <div className="rr-vide"><Loader2 size={20} className="rr-spin" /> Chargement du registre…</div>
       ) : (
         <>
@@ -230,9 +234,9 @@ export default function RegistreRecus({ annee: anneeComptable }) {
               <div className="cp-search">
                 <Search size={16} className="cp-search-icon" />
                 <input className="cp-input" placeholder="N°, membre, objet, montant…"
-                  value={query} onChange={(e) => { setQuery(e.target.value); setLimite(PAR_PAGE); }} />
+                  value={query} onChange={(e) => { setQuery(e.target.value); setLimite(PAR_TRANCHE); }} />
               </div>
-              <select className="cp-select" value={statut} onChange={(e) => { setStatut(e.target.value); setLimite(PAR_PAGE); }}>
+              <select className="cp-select" value={statut} onChange={(e) => { setStatut(e.target.value); setLimite(PAR_TRANCHE); }}>
                 <option value="tous">Tous</option>
                 <option value="valide">Valides</option>
                 <option value="annule">Annulés</option>
@@ -302,11 +306,13 @@ export default function RegistreRecus({ annee: anneeComptable }) {
             </ul>
           )}
 
-          {filtres.length > limite && (
-            <button className="rr-plus" onClick={() => setLimite((l) => l + PAR_PAGE)}>
-              Afficher {Math.min(PAR_PAGE, filtres.length - limite)} reçus de plus ({filtres.length - limite} restants)
-            </button>
-          )}
+          <PlusDeLignes
+            affichees={visibles.length}
+            total={filtres.length}
+            onPlus={() => setLimite((l) => l + PAR_TRANCHE)}
+            onTout={() => setLimite(filtres.length)}
+            onMoins={() => setLimite(PAR_TRANCHE)}
+          />
         </>
       )}
     </section>

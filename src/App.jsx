@@ -118,6 +118,20 @@ function lirePageAOuvrir() {
   }
 }
 
+// Mémoire locale (stale-while-revalidate) : au rechargement, l'application
+// s'affiche tout de suite avec ce qu'elle savait la dernière fois, puis se
+// met à jour en arrière-plan. La base reste la seule source de vérité, et
+// ses règles d'accès (RLS) protègent les données quoi qu'affiche l'écran.
+function lireMemoire(cle) {
+  try {
+    const brut = localStorage.getItem(cle);
+    return brut === null ? undefined : JSON.parse(brut);
+  } catch { return undefined; }
+}
+function ecrireMemoire(cle, valeur) {
+  try { localStorage.setItem(cle, JSON.stringify(valeur)); } catch { /* stockage indisponible */ }
+}
+
 function Shell() {
   const { session, isAdmin, isExploitant, signOut, loading } = useAuth();
   const { params, loading: parametrageEnCours } = useParametrage();
@@ -162,6 +176,7 @@ function Shell() {
   }, [loading, session, recuperationMdp]);
 
   const userId = session?.user?.id ?? null;
+  const orgId = params.organisation_id;
 
   // Une organisation en attente de validation (nouvelle inscription) ou
   // suspendue (impayé) ne doit donner accès à rien de l'application —
@@ -169,18 +184,33 @@ function Shell() {
   // useParametrage (qui lit "parametrage", pas le statut "actif" de
   // l'organisation elle-même) pour ne pas toucher un mécanisme partagé
   // par tout le reste de l'application.
+  //
+  // Dépend de l'identifiant du compte, pas de l'objet session : Supabase
+  // remplace cet objet à chaque renouvellement de jeton ou retour sur
+  // l'onglet, ce qui relançait toutes les vérifications (et l'écran
+  // « Chargement… ») sans que rien n'ait changé.
   useEffect(() => {
-    if (!session || isExploitant || !params.organisation_id) {
+    if (!userId || isExploitant || !orgId) {
       setOrgActif(null);
       return;
     }
+    const cle = `babamoo_org_actif_${orgId}`;
+    const connu = lireMemoire(cle);
+    if (typeof connu === "boolean") setOrgActif(connu);
+    let actif = true;
     supabase
       .from("organisations")
       .select("actif")
-      .eq("id", params.organisation_id)
+      .eq("id", orgId)
       .maybeSingle()
-      .then(({ data }) => setOrgActif(data ? data.actif : null));
-  }, [session, isExploitant, params.organisation_id]);
+      .then(({ data, error }) => {
+        if (!actif || error) return;
+        const valeur = data ? data.actif : null;
+        setOrgActif(valeur);
+        if (typeof valeur === "boolean") ecrireMemoire(cle, valeur);
+      });
+    return () => { actif = false; };
+  }, [userId, isExploitant, orgId]);
 
   // Un compte peut administrer ou appartenir à plusieurs organisations —
   // si celle actuellement résolue est inactive, on vérifie s'il en a une
@@ -245,37 +275,64 @@ function Shell() {
 
   // Charger la fiche membre. Les administrateurs sont d'abord des adhérents :
   // on charge leur fiche aussi, pour leur permettre de consulter leur espace.
+  // La fiche connue la dernière fois s'affiche aussitôt ; « Chargement… »
+  // ne s'affiche que si rien n'est encore connu pour ce compte et cette
+  // organisation. La relecture se fait ensuite sans bloquer l'écran.
+  const [membrePret, setMembrePret] = useState(null); // `${userId}|${orgId}` une fois la fiche connue
   useEffect(() => {
-    if (!session) {
+    if (!userId) {
       setMembre(null);
+      setMembrePret(null);
       return;
     }
 
     // On attend que l'organisation active soit connue : sans elle, la
     // requête filtrerait sur organisation_id = null et manquerait la fiche.
-    if (!params.organisation_id) return;
+    if (!orgId) return;
 
-    setLoadingMembre(true);
+    const cle = `babamoo_membre_${userId}_${orgId}`;
+    const connu = lireMemoire(cle);
+    if (connu !== undefined) {
+      setMembre(connu);
+      setMembrePret(`${userId}|${orgId}`);
+    } else {
+      setLoadingMembre(true);
+    }
+
+    let actif = true;
     supabase
       .from("membres")
       .select("*")
-      .eq("user_id", session.user.id)
-      .eq("organisation_id", params.organisation_id)
+      .eq("user_id", userId)
+      .eq("organisation_id", orgId)
       .maybeSingle()
-      .then(({ data }) => {
-        setMembre(data || null);
-        setLoadingMembre(false);
-        // Ouverture depuis une notification (?ouvrir=recus_membre) : on
-        // va directement à la page demandée de l'espace membre.
-        const cible = data ? lirePageAOuvrir() : null;
-        if (cible) {
-          setEspaceAdmin(false);
-          setPage(cible);
-        } else if (data && !isAdmin) {
-          setPage("accueil");
+      .then(({ data, error }) => {
+        if (!actif) return;
+        if (!error) {
+          setMembre(data || null);
+          ecrireMemoire(cle, data || null);
         }
+        setLoadingMembre(false);
+        setMembrePret(`${userId}|${orgId}`);
       });
-  }, [session, isAdmin, params.organisation_id]);
+    return () => { actif = false; };
+  }, [userId, orgId]);
+
+  // Page d'arrivée, décidée une fois la fiche connue (et revue si le
+  // statut d'administrateur change), comme auparavant.
+  useEffect(() => {
+    if (!membrePret) return;
+    // Ouverture depuis une notification (?ouvrir=recus_membre) : on
+    // va directement à la page demandée de l'espace membre.
+    const cible = membre ? lirePageAOuvrir() : null;
+    if (cible) {
+      setEspaceAdmin(false);
+      setPage(cible);
+    } else if (membre && !isAdmin) {
+      setPage("accueil");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [membrePret, isAdmin]);
 
   // État du verrouillage, recalculé uniquement au changement de compte
   useEffect(() => {

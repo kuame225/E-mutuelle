@@ -4555,6 +4555,96 @@ export default function App() {
   return (
     <AuthProvider>
       <Shell />
+      <BandeauDemenagement />
     </AuthProvider>
   );
 }
+
+/* ---------------- Changement d'adresse ----------------
+ * Babamoo a quitté baamo.pages.dev pour www.babamoo.app. Une application
+ * installée reste liée à l'adresse d'où elle a été installée : sur
+ * l'ancienne adresse seulement, ce bandeau invite à rouvrir Babamoo sur la
+ * nouvelle (même compte, mêmes données) pour la réinstaller et réactiver
+ * les notifications. « Plus tard » le masque jusqu'à la prochaine ouverture.
+ */
+const NOUVELLE_ADRESSE = "https://www.babamoo.app";
+
+function BandeauDemenagement() {
+  const ancienneAdresse = typeof window !== "undefined"
+    && /(^|\.)baamo\.pages\.dev$/.test(window.location.hostname);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!ancienneAdresse) return;
+    let masque = false;
+    try { masque = sessionStorage.getItem("demenagement_plus_tard") === "1"; } catch { /* sans incidence */ }
+    if (masque) return;
+    const t = setTimeout(() => setVisible(true), 1800);   // après l'écran d'ouverture
+    return () => clearTimeout(t);
+  }, [ancienneAdresse]);
+
+  if (!ancienneAdresse || !visible) return null;
+
+  const lien = NOUVELLE_ADRESSE + window.location.pathname + window.location.search;
+
+  function plusTard() {
+    try { sessionStorage.setItem("demenagement_plus_tard", "1"); } catch { /* sans incidence */ }
+    setVisible(false);
+  }
+
+  return (
+    <div className="dm-fond" role="dialog" aria-live="polite" aria-label="Babamoo change d'adresse">
+      <style>{CSS_DEMENAGEMENT}</style>
+      <div className="dm-carte">
+        <div className="dm-tete">
+          <span className="dm-icone"><ExternalLink size={18} /></span>
+          <div>
+            <div className="dm-titre">Babamoo a une nouvelle adresse</div>
+            <div className="dm-adresse">babamoo.app</div>
+          </div>
+        </div>
+        <p className="dm-texte">
+          Ouvrez Babamoo sur sa nouvelle adresse et installez-la de nouveau :
+          même compte, mêmes données. Pensez à réactiver les notifications.
+        </p>
+        <a className="dm-bouton" href={lien}>Ouvrir babamoo.app</a>
+        <button className="dm-plus-tard" onClick={plusTard}>Plus tard</button>
+      </div>
+    </div>
+  );
+}
+
+const CSS_DEMENAGEMENT = `
+.dm-fond{
+  position:fixed; left:0; right:0; bottom:0; z-index:900;
+  padding:12px 12px calc(12px + env(safe-area-inset-bottom));
+  display:flex; justify-content:center; pointer-events:none;
+  animation:dm-monte .35s cubic-bezier(.2,.8,.2,1);
+}
+.dm-carte{
+  pointer-events:auto; width:100%; max-width:440px; box-sizing:border-box;
+  background:${C.surface}; color:${C.text}; border:1px solid ${C.border};
+  border-radius:18px; padding:16px; box-shadow:0 12px 32px rgba(13,27,76,.22);
+  font-family:'Inter', system-ui, sans-serif;
+}
+.dm-tete{ display:flex; align-items:center; gap:12px; }
+.dm-icone{
+  width:38px; height:38px; border-radius:12px; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center;
+  background:${C.primarySoft}; color:${C.primary};
+}
+.dm-titre{ font-size:15px; font-weight:700; letter-spacing:-.01em; }
+.dm-adresse{ font-size:13px; font-weight:600; color:${C.primary}; margin-top:1px; }
+.dm-texte{ font-size:13px; line-height:1.5; color:${C.textMuted}; margin:10px 0 12px; }
+.dm-bouton{
+  display:block; text-align:center; text-decoration:none;
+  background:${C.primary}; color:#fff; border-radius:12px; padding:12px;
+  font-size:14.5px; font-weight:600;
+}
+.dm-plus-tard{
+  display:block; width:100%; margin-top:6px; padding:9px; border:none; background:none;
+  color:${C.textSubtle}; font-family:inherit; font-size:13px; font-weight:600; cursor:pointer;
+}
+@keyframes dm-monte{ from{ opacity:0; transform:translateY(24px); } }
+@media (prefers-reduced-motion: reduce){ .dm-fond{ animation:none; } }
+`;

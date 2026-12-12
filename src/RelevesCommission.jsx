@@ -31,7 +31,8 @@ export default function RelevesCommission() {
   const [enCours, setEnCours] = useState({ montant: 0, nb: 0 });
   const [releves, setReleves] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [saisie, setSaisie] = useState(null);      // { id, reference }
+  const [saisie, setSaisie] = useState(null);      // { id, reference, montant }
+  const [versements, setVersements] = useState({}); // releve_id → versements
   const [envoi, setEnvoi] = useState(false);
   const [message, setMessage] = useState(null);
   const [copie, setCopie] = useState(null);       // "numero" | "montant"
@@ -41,13 +42,15 @@ export default function RelevesCommission() {
   async function charger() {
     if (!org) return;
     const moisCourant = debutMois(new Date());
-    const [iRes, pRes, cRes, rRes] = await Promise.all([
+    const [iRes, pRes, cRes, rRes, vRes] = await Promise.all([
       supabase.rpc("commission_info", { p_organisation_id: org }),
       supabase.from("commission_parametres").select("*").maybeSingle(),
       supabase.from("commissions").select("montant_commission")
         .eq("organisation_id", org).eq("statut", "due").is("releve_id", null).gte("mois", moisCourant),
       supabase.from("releves_commission").select("*")
         .eq("organisation_id", org).order("mois", { ascending: false }).limit(24),
+      supabase.from("versements_releve").select("*")
+        .eq("organisation_id", org).order("declare_le", { ascending: true }),
     ]);
     if (iRes.error) { setInfo(null); setLoading(false); return; }   // script pas encore exécuté
     setInfo(Array.isArray(iRes.data) ? iRes.data[0] : iRes.data);
@@ -56,6 +59,9 @@ export default function RelevesCommission() {
     const lignes = cRes.data || [];
     setEnCours({ montant: lignes.reduce((s, l) => s + Number(l.montant_commission || 0), 0), nb: lignes.length });
     setReleves(rRes.data || []);
+    const parReleve = {};
+    (vRes.error ? [] : vRes.data || []).forEach((v) => { (parReleve[v.releve_id] ||= []).push(v); });
+    setVersements(parReleve);
     setLoading(false);
   }
 
@@ -70,11 +76,12 @@ export default function RelevesCommission() {
   }, [lien]);
 
   async function declarer() {
-    if (!saisie?.reference?.trim()) return;
+    const somme = parseInt(saisie?.montant, 10);
+    if (!saisie?.reference?.trim() || !(somme > 0)) return;
     setEnvoi(true);
     setMessage(null);
     const { error } = await supabase.rpc("declarer_versement_releve", {
-      p_releve: saisie.id, p_reference: saisie.reference,
+      p_releve: saisie.id, p_reference: saisie.reference, p_montant: somme,
     });
     setEnvoi(false);
     if (error) { setMessage({ type: "err", texte: error.message }); return; }
@@ -104,7 +111,7 @@ export default function RelevesCommission() {
   if (loading || !info || (!info.active && releves.length === 0)) return null;
 
   const aRegler = releves.filter((r) => r.statut === "a_regler");
-  const totalARegler = aRegler.reduce((s, r) => s + Number(r.montant_total || 0), 0);
+  const totalARegler = aRegler.reduce((s, r) => s + reste(r), 0);
 
   return (
     <section className="cp-card cp-card-flush rc">
@@ -179,26 +186,66 @@ export default function RelevesCommission() {
               <div className="rc-ligne">
                 <div className="rc-ligne-texte">
                   <strong>Relevé de {moisLong(r.mois)}</strong>
-                  <span>{r.nb_paiements} paiement{r.nb_paiements > 1 ? "s" : ""} · {fcfa(r.montant_total)} F</span>
+                  <span>
+                    {r.nb_paiements} paiement{r.nb_paiements > 1 ? "s" : ""} · {fcfa(r.montant_total)} F
+                    {Number(r.montant_paye) > 0 && r.statut !== "regle" && (
+                      <> · reçu {fcfa(r.montant_paye)} F · <b className="rc-reste">reste {fcfa(reste(r))} F</b></>
+                    )}
+                  </span>
                 </div>
                 <Statut r={r} />
                 {r.statut === "a_regler" && saisie?.id !== r.id && (
-                  <button className="cp-btn" onClick={() => setSaisie({ id: r.id, reference: "" })}>J'ai versé</button>
+                  <button className="cp-btn" onClick={() => setSaisie({ id: r.id, reference: "", montant: String(reste(r)) })}>
+                    J'ai versé
+                  </button>
                 )}
               </div>
+              {(versements[r.id] || []).length > 0 && (
+                <ul className="rc-versements">
+                  {versements[r.id].map((v) => (
+                    <li key={v.id}>
+                      <span>{dateCourte(v.declare_le)} · {fcfa(v.montant_declare)} F envoyés · réf. {v.reference}</span>
+                      <EtatVersement v={v} />
+                    </li>
+                  ))}
+                </ul>
+              )}
               {saisie?.id === r.id && (
                 <div className="rc-saisie">
-                  <input
-                    className="cp-input"
-                    autoFocus
-                    placeholder="Référence de la transaction Wave"
-                    value={saisie.reference}
-                    onChange={(e) => setSaisie({ ...saisie, reference: e.target.value })}
-                  />
-                  <button className="cp-btn" onClick={declarer} disabled={envoi || !saisie.reference.trim()}>
-                    {envoi ? <Loader2 size={15} className="rc-spin" /> : <Check size={15} />} Valider
-                  </button>
-                  <button className="cp-btn-ghost" onClick={() => setSaisie(null)}>Annuler</button>
+                  <label className="rc-champ rc-champ-montant">
+                    <span>Montant envoyé</span>
+                    <input
+                      className="cp-input"
+                      type="number"
+                      inputMode="numeric"
+                      value={saisie.montant}
+                      onChange={(e) => setSaisie({ ...saisie, montant: e.target.value })}
+                    />
+                  </label>
+                  <label className="rc-champ">
+                    <span>Référence de la transaction Wave</span>
+                    <input
+                      className="cp-input"
+                      autoFocus
+                      placeholder="Ex. : T_ABC123…"
+                      value={saisie.reference}
+                      onChange={(e) => setSaisie({ ...saisie, reference: e.target.value })}
+                    />
+                  </label>
+                  {parseInt(saisie.montant, 10) > 0 && parseInt(saisie.montant, 10) !== reste(r) && (
+                    <div className="rc-ecart">
+                      {parseInt(saisie.montant, 10) < reste(r)
+                        ? `Versement partiel : il restera ${fcfa(reste(r) - parseInt(saisie.montant, 10))} F à régler.`
+                        : `C'est plus que les ${fcfa(reste(r))} F dus. Vérifiez le montant.`}
+                    </div>
+                  )}
+                  <div className="rc-saisie-actions">
+                    <button className="cp-btn" onClick={declarer}
+                      disabled={envoi || !saisie.reference.trim() || !(parseInt(saisie.montant, 10) > 0)}>
+                      {envoi ? <Loader2 size={15} className="rc-spin" /> : <Check size={15} />} Valider
+                    </button>
+                    <button className="cp-btn-ghost" onClick={() => setSaisie(null)}>Annuler</button>
+                  </div>
                 </div>
               )}
             </li>
@@ -241,7 +288,25 @@ function Statut({ r }) {
       <Clock size={14} /> Versement déclaré
     </span>;
   }
-  return <span className="rc-statut is-du"><AlertCircle size={14} /> À régler</span>;
+  return <span className="rc-statut is-du"><AlertCircle size={14} /> {Number(r.montant_paye) > 0 ? "Reste à régler" : "À régler"}</span>;
+}
+
+function EtatVersement({ v }) {
+  if (v.statut === "recu") {
+    const ecart = Number(v.montant_recu) !== Number(v.montant_declare);
+    return <span className={`rc-v-etat ${ecart ? "is-ecart" : "is-ok"}`}>Reçu {fcfa(v.montant_recu)} F</span>;
+  }
+  if (v.statut === "non_recu") return <span className="rc-v-etat is-ecart">Non reçu par Babamoo</span>;
+  return <span className="rc-v-etat">En attente de confirmation</span>;
+}
+
+function reste(r) {
+  return Math.max(0, Number(r.montant_total || 0) - Number(r.montant_paye || 0));
+}
+
+function dateCourte(d) {
+  const x = new Date(d);
+  return isNaN(x) ? "—" : x.toLocaleDateString("fr-FR");
 }
 
 /* ---------------- Utilitaires ---------------- */
@@ -317,8 +382,19 @@ const CSS = `
 .rc-statut.is-ok{ background:${C.successSoft}; color:${C.success}; }
 .rc-statut.is-attente{ background:${C.primarySoft}; color:${C.primary}; }
 .rc-statut.is-du{ background:${C.warningSoft}; color:${C.warning}; }
-.rc-saisie{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-.rc-saisie .cp-input{ flex:1; min-width:200px; }
+.rc-saisie{ display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; align-items:flex-end; }
+.rc-champ{ display:flex; flex-direction:column; gap:4px; flex:1; min-width:200px; }
+.rc-champ > span{ font-size:12px; font-weight:600; color:${C.textMuted}; }
+.rc-champ-montant{ flex:0 1 150px; min-width:130px; }
+.rc-champ .cp-input{ width:100%; box-sizing:border-box; }
+.rc-ecart{ flex-basis:100%; font-size:12.5px; color:${C.warning}; background:${C.warningSoft}; padding:8px 10px; border-radius:8px; }
+.rc-saisie-actions{ display:flex; gap:8px; }
+.rc-reste{ color:${C.warning}; font-weight:600; }
+.rc-versements{ list-style:none; margin:8px 0 0; padding:0 0 0 12px; border-left:2px solid ${C.border}; }
+.rc-versements li{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:3px 0; font-size:12px; color:${C.textSubtle}; border:none !important; }
+.rc-v-etat{ font-weight:600; color:${C.primary}; }
+.rc-v-etat.is-ok{ color:${C.success}; }
+.rc-v-etat.is-ecart{ color:${C.danger}; }
 .rc-saisie .cp-btn, .rc-saisie .cp-btn-ghost{ padding:9px 14px; font-size:13px; }
 .rc-saisie .cp-btn:disabled{ opacity:.55; cursor:not-allowed; }
 .rc-option{ display:flex; gap:10px; align-items:flex-start; padding:${S.md}px ${S.lg}px ${S.lg}px; cursor:pointer; }

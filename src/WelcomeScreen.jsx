@@ -63,16 +63,17 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
         {avecPhoto ? (
           /* ---- A : photo de couverture ---- */
           <>
+            {/* Photo entière, sans texte dessus : sur un téléphone étroit,
+                un titre posé sur la photo cachait les visages. */}
             <section className="wl-couv">
               {photoOk && <img className="wl-couv-photo" src={params.photo_couverture_url} alt="" />}
-              <div className="wl-couv-voile" />
-              <div className="wl-couv-texte">
-                {denomination && <span className="wl-couv-org">{denomination}</span>}
-                <h1>Bienvenue à {sigle}</h1>
-              </div>
             </section>
             <div className="wl-logo-flottant">{logoImg}</div>
             <section className="wl-intro">
+              <div className="wl-intro-titre">
+                {denomination && <span className="wl-intro-org">{denomination}</span>}
+                <h1>Bienvenue à <span>{sigle}</span></h1>
+              </div>
               <p className="wl-devise">{devise}</p>
               {evenement}
             </section>
@@ -156,28 +157,24 @@ const CSS = `
 }
 
 /* ---- A : photo ---- */
-.wl-couv{ position:relative; height:clamp(260px, 42vh, 360px); background:${PALETTE.grey200}; flex-shrink:0; }
+/* Format 16:10 : la photo entière reste visible sur téléphone, sans
+   couper les personnes aux extrémités. */
+.wl-couv{ position:relative; aspect-ratio:16 / 10; max-height:400px; width:100%; background:${PALETTE.grey200}; flex-shrink:0; }
 .wl-couv-photo{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-.wl-couv-voile{
-  position:absolute; left:0; right:0; bottom:0; height:62%;
-  background:linear-gradient(180deg, rgba(8,12,32,0) 0%, rgba(8,12,32,.8) 100%);
-}
-.wl-couv-texte{
-  position:absolute; left:${S.xl}px; right:${S.xl}px; bottom:46px;
-  color:#fff; display:flex; flex-direction:column; gap:4px;
-}
-.wl-couv-org{ font-size:12.5px; font-weight:600; opacity:.92; line-height:1.4; }
-.wl-couv-texte h1{
-  margin:0; font-size:30px; font-weight:800; letter-spacing:-.02em; line-height:1.12;
-  overflow-wrap:anywhere;
-}
 .wl-logo-flottant{
   width:60px; height:60px; margin:-30px 0 0 ${S.xl}px; position:relative;
   background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(16,24,40,.16);
   display:flex; align-items:center; justify-content:center; padding:7px; box-sizing:border-box;
 }
 .wl-logo-flottant img, .wl-logo-carre img{ max-width:100%; max-height:100%; object-fit:contain; }
-.wl-intro{ padding:${S.md}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.lg}px; }
+.wl-intro{ padding:${S.md}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.md}px; }
+.wl-intro-titre{ display:flex; flex-direction:column; gap:4px; }
+.wl-intro-org{ font-size:12.5px; font-weight:600; color:${C.textSubtle}; line-height:1.4; }
+.wl-intro-titre h1{
+  margin:0; font-size:28px; font-weight:800; letter-spacing:-.02em; line-height:1.15;
+  color:${C.text}; overflow-wrap:anywhere;
+}
+.wl-intro-titre h1 span{ color:var(--teinte); }
 .wl-devise{ margin:0; font-size:16px; line-height:1.55; color:${C.textMuted}; }
 
 /* ---- C : couleur ---- */

@@ -1,315 +1,249 @@
-import React, { useState, useEffect } from "react";
-import {
-  LogIn, UserPlus, HandHeart, Gift, ShieldCheck, KeyRound, Smartphone, Building2,
-} from "lucide-react";
+import React, { useState } from "react";
+import { LogIn, UserPlus, KeyRound, Smartphone, Building2, CalendarDays } from "lucide-react";
 import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
-import { deviseAffichee } from "./accueil";
+import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT } from "./accueil";
 
-// Les arguments dépendent du type d'organisation : une ONG ne met pas en
-// avant la « protection solidaire », une coopérative parle de parts
-// sociales plutôt que d'aides. La fonction reçoit le traducteur pour
-// composer des phrases cohérentes avec le reste de l'écran.
-function atoutsPourType(type, mot) {
-  const commun = {
-    Icon: ShieldCheck,
-    titre: "Une gestion transparente",
-    texte: `Suivez vos ${mot("cotisations").toLowerCase()} et l'usage des fonds à tout moment.`,
-  };
+/* ------------------------------------------------------------------
+   Écran d'accueil d'une organisation.
 
-  if (type === "ong" || type === "federation" || type === "reseau") {
-    return [
-      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
-        texte: "Prenez part aux projets et suivez leur avancement." },
-      commun,
-      { Icon: Gift, titre: "Une action coordonnée",
-        texte: "Chaque contribution soutient les actions menées sur le terrain." },
-    ];
-  }
-
-  if (type === "cooperative") {
-    return [
-      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
-        texte: "Participez aux activités économiques et au partage des bénéfices." },
-      commun,
-      { Icon: Gift, titre: "Une force collective",
-        texte: "Chaque part sociale renforce la capacité du groupe." },
-    ];
-  }
-
-  if (type === "avec") {
-    return [
-      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
-        texte: "Épargnez ensemble et accédez aux prêts du groupe." },
-      commun,
-      { Icon: Gift, titre: "Une épargne organisée",
-        texte: "Chaque versement alimente la caisse et le fonds social." },
-    ];
-  }
-
-  if (type === "eglise") {
-    return [
-      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
-        texte: "Suivez vos groupes, leurs appels et vos contributions, où que vous soyez." },
-      commun,
-      { Icon: Gift, titre: "Une communauté organisée",
-        texte: "Chaque contribution soutient la vie de l'église et de ses groupes." },
-    ];
-  }
-
-  if (type === "association" || type === "professionnelle") {
-    return [
-      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
-        texte: "Participez aux activités et bénéficiez des services proposés." },
-      commun,
-      { Icon: Gift, titre: "Une dynamique collective",
-        texte: `Chaque ${mot("cotisation").toLowerCase()} soutient la vie de ${mot("organisation_la")}.` },
-    ];
-  }
-
-  // Mutuelle et « autre » : le discours d'origine, entraide et solidarité.
-  return [
-    { Icon: HandHeart, titre: "Pourquoi adhérer ?",
-      texte: "Profitez d'aides sociales, de récompenses et d'une protection solidaire." },
-    commun,
-    { Icon: Gift, titre: "Une entraide organisée",
-      texte: "Chaque cotisation alimente le fonds qui soutient les membres." },
-  ];
-}
+   Deux présentations, réglées dans Paramètres → Écran d'accueil :
+   - avec une photo de couverture : la photo en haut, « Bienvenue à … »
+     écrit dessus (direction A) ;
+   - sans photo (ou si elle ne se charge pas) : le haut de l'écran à la
+     couleur de l'organisation, le sigle en grand et quelques repères
+     (direction C).
+   Le prochain événement de l'agenda n'apparaît que si l'organisation
+   l'a autorisé (il est visible de tout visiteur).
+   ------------------------------------------------------------------ */
 
 export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRecuperation, onCreationMutuelle }) {
   const { params } = useParametrage();
   const { type, mot } = useVocabulaire();
-  const [slide, setSlide] = useState(0);
+  const [photoKo, setPhotoKo] = useState(false);
 
-  const ATOUTS = atoutsPourType(type, mot);
-
-  useEffect(() => {
-    const t = setInterval(() => setSlide((s) => (s + 1) % ATOUTS.length), 5000);
-    return () => clearInterval(t);
-  }, [ATOUTS.length]);
-
-  const atout = ATOUTS[slide];
   const sigle = params.nom_mutuelle;
   const denomination = params.adresse;
   const logo = params.logo_url || LOGO_DEFAUT;
+  const teinte = params.couleur_accueil || COULEUR_ACCUEIL_DEFAUT;
+  const devise = deviseAffichee(params, type);
+  const avecPhoto = !!params.photo_couverture_url && !photoKo;
+
+  // Repères de la présentation sans photo : seulement ceux qui existent
+  const reperes = [
+    params.nb_groupes > 0 && { val: params.nb_groupes, lib: params.nb_groupes > 1 ? "groupes" : "groupe" },
+    params.nb_departements > 0 && { val: params.nb_departements, lib: params.nb_departements > 1 ? "départements" : "département" },
+    params.annee_fondation && { val: params.annee_fondation, lib: "fondée en" },
+    params.localite && !params.nb_groupes && { val: params.localite, lib: "siège", texte: true },
+  ].filter(Boolean).slice(0, 3);
+
+  const evenement = params.prochain_evenement && (
+    <div className="wl-evt" style={{ "--teinte": teinte }}>
+      <span className="wl-evt-icone"><CalendarDays size={18} /></span>
+      <span>
+        <strong>{dateLongue(params.prochain_evenement_date)}</strong>
+        <em>{params.prochain_evenement}</em>
+      </span>
+    </div>
+  );
+
+  const logoImg = (
+    <img src={logo} alt={`Logo ${sigle}`} onError={(e) => { e.currentTarget.src = LOGO_DEFAUT; }} />
+  );
 
   return (
-    <div className="wl-shell">
+    <div className="wl-fond">
       <style>{CSS}</style>
+      <div className="wl-shell" style={{ "--teinte": teinte }}>
 
-      {/* ---- Partie haute ---- */}
-      <section className="wl-top">
-        <img
-          src={logo}
-          alt={`Logo ${sigle}`}
-          className="wl-logo"
-          onError={(e) => { e.currentTarget.src = LOGO_DEFAUT; }}
-        />
-        {denomination && <div className="wl-org">{denomination}</div>}
-
-        <h1 className="wl-title">
-          Bienvenue<br />
-          <span>{sigle}</span>
-        </h1>
-        <p className="wl-lead">{deviseAffichee(params, type)}</p>
-
-        <div className="wl-visual">
-          <div className="wl-orb wl-orb-1" />
-          <div className="wl-orb wl-orb-2" />
-          <div className="wl-emblem">
-            <ShieldCheck size={54} strokeWidth={1.5} />
-          </div>
-        </div>
-      </section>
-
-      {/* ---- Panneau bas ---- */}
-      <section className="wl-panel">
-        <button className="wl-btn wl-btn-primary" onClick={onLogin}>
-          <LogIn size={19} /> Se connecter
-        </button>
-
-        <button className="wl-btn wl-btn-outline" onClick={onAdhesion}>
-          <UserPlus size={19} /> {mot("adherer")}
-        </button>
-
-        <div className="wl-liens">
-          <button className="wl-btn wl-btn-texte" onClick={onActivation}>
-            <KeyRound size={17} /> J'ai un code d'activation
-          </button>
-
-          <span className="wl-sep" />
-
-          <button className="wl-btn wl-btn-texte" onClick={onRecuperation}>
-            <Smartphone size={17} /> J'ai changé de téléphone
-          </button>
-        </div>
-
-        {onCreationMutuelle && (
-          <button className="wl-btn-creation" onClick={onCreationMutuelle}>
-            <Building2 size={16} /> Représenter une autre organisation
-          </button>
+        {avecPhoto ? (
+          /* ---- A : photo de couverture ---- */
+          <>
+            <section className="wl-couv">
+              <img className="wl-couv-photo" src={params.photo_couverture_url} alt=""
+                   onError={() => setPhotoKo(true)} />
+              <div className="wl-couv-voile" />
+              <div className="wl-couv-texte">
+                {denomination && <span className="wl-couv-org">{denomination}</span>}
+                <h1>Bienvenue à {sigle}</h1>
+              </div>
+            </section>
+            <div className="wl-logo-flottant">{logoImg}</div>
+            <section className="wl-intro">
+              <p className="wl-devise">{devise}</p>
+              {evenement}
+            </section>
+          </>
+        ) : (
+          /* ---- C : couleur et typographie ---- */
+          <section className="wl-bloc">
+            <div className="wl-bloc-haut">
+              <div className="wl-logo-carre">{logoImg}</div>
+              <span className="wl-type">{nomCourtType(type)}</span>
+            </div>
+            <div className="wl-bloc-titre">
+              <span>Bienvenue à</span>
+              <h1 className={String(sigle || "").length > 9 ? "is-long" : ""}>{sigle}</h1>
+              {denomination && <span className="wl-bloc-org">{denomination}</span>}
+            </div>
+            <p className="wl-bloc-devise">{devise}</p>
+            {reperes.length > 0 && (
+              <div className="wl-reperes">
+                {reperes.map((r) => (
+                  <div key={r.lib}>
+                    <strong className={r.texte ? "is-texte" : ""}>{r.val}</strong>
+                    <span>{r.lib}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
-        <article className="wl-atout" key={slide}>
-          <span className="wl-atout-icon"><atout.Icon size={21} /></span>
-          <div>
-            <div className="wl-atout-titre">{atout.titre}</div>
-            <div className="wl-atout-texte">{atout.texte}</div>
+        {/* ---- Actions ---- */}
+        <section className="wl-actions">
+          <button className="wl-btn wl-btn-primaire" onClick={onLogin}>
+            <LogIn size={19} /> Se connecter
+          </button>
+          <button className="wl-btn wl-btn-contour" onClick={onAdhesion}>
+            <UserPlus size={19} /> {mot("adherer")}
+          </button>
+          <div className="wl-liens">
+            <button className="wl-lien" onClick={onActivation}>
+              <KeyRound size={16} /> J'ai un code d'activation
+            </button>
+            <button className="wl-lien" onClick={onRecuperation}>
+              <Smartphone size={16} /> J'ai changé de téléphone
+            </button>
           </div>
-        </article>
 
-        <div className="wl-dots">
-          {ATOUTS.map((_, i) => (
-            <button
-              key={i}
-              className={`wl-dot ${i === slide ? "is-on" : ""}`}
-              onClick={() => setSlide(i)}
-              aria-label={`Point ${i + 1}`}
-            />
-          ))}
-        </div>
-      </section>
+          {!avecPhoto && evenement}
+
+          {onCreationMutuelle && (
+            <button className="wl-creation" onClick={onCreationMutuelle}>
+              <Building2 size={16} /> Représenter une autre organisation
+            </button>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
 
+function dateLongue(iso) {
+  if (!iso) return "";
+  const d = new Date(iso + "T12:00:00");
+  const t = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 const CSS = `
-.wl-shell{
-  min-height:100vh; display:flex; flex-direction:column;
-  background:linear-gradient(170deg, ${PALETTE.blue50} 0%, ${C.surface} 42%);
+.wl-fond{
+  min-height:100vh; background:${C.bg};
   font-family:'Inter','Poppins',system-ui,sans-serif; color:${C.text};
+  -webkit-font-smoothing:antialiased;
 }
-
-/* ---- Haut ---- */
-.wl-top{
-  flex:1; display:flex; flex-direction:column; align-items:center;
-  text-align:center; padding:${S.xxl}px ${S.xl}px ${S.lg}px;
-  max-width:560px; margin:0 auto; width:100%;
-}
-.wl-logo{ width:96px; height:96px; object-fit:contain; }
-.wl-org{
-  font-size:11px; font-weight:600; color:${C.primary};
-  line-height:1.45; margin-top:${S.sm}px; letter-spacing:.01em;
-  max-width:38ch;
-}
-.wl-title{
-  font-size:29px; font-weight:700; letter-spacing:-.025em;
-  line-height:1.25; margin:${S.xl}px 0 0; color:${C.text};
-}
-.wl-title span{ color:${C.primary}; overflow-wrap:anywhere; }
-.wl-lead{
-  font-size:15.5px; line-height:1.65; color:${C.textMuted};
-  margin:${S.md}px 0 0; max-width:34ch;
-}
-
-/* ---- Visuel ---- */
-.wl-visual{
-  position:relative; width:100%; max-width:300px;
-  aspect-ratio:1.35; margin-top:${S.xl}px;
-  display:flex; align-items:center; justify-content:center;
-}
-.wl-orb{ position:absolute; border-radius:50%; }
-.wl-orb-1{
-  width:190px; height:190px;
-  background:radial-gradient(circle at 32% 28%, ${PALETTE.blue600}, ${PALETTE.blue900});
-  opacity:.12;
-}
-.wl-orb-2{
-  width:128px; height:128px; right:14%; bottom:6%;
-  background:${C.warning}; opacity:.1;
-}
-.wl-emblem{
-  position:relative; width:96px; height:96px; border-radius:28px;
-  background:linear-gradient(140deg, ${PALETTE.blue800}, ${PALETTE.blue600});
-  color:#fff; display:flex; align-items:center; justify-content:center;
-  box-shadow:0 16px 34px rgba(13,71,161,.28);
-}
-
-/* ---- Panneau bas ---- */
-.wl-panel{
-  background:${C.surface};
-  border-top-left-radius:32px; border-top-right-radius:32px;
-  box-shadow:0 -8px 32px rgba(16,24,40,.07);
-  padding:${S.xxl}px ${S.xl}px ${S.xl}px;
-  display:flex; flex-direction:column; gap:${S.md}px;
-  max-width:560px; width:100%; margin:0 auto;
+.wl-shell{
+  max-width:480px; margin:0 auto; min-height:100vh; background:${C.surface};
+  display:flex; flex-direction:column; position:relative;
 }
 @media (min-width:600px){
-  .wl-panel{ border-radius:32px; margin-bottom:${S.xl}px; }
+  .wl-fond{ padding:${S.xl}px 0; }
+  .wl-shell{ min-height:auto; border-radius:28px; overflow:hidden; box-shadow:${SHADOW.md}; }
 }
 
+/* ---- A : photo ---- */
+.wl-couv{ position:relative; height:clamp(260px, 42vh, 360px); background:${PALETTE.grey200}; flex-shrink:0; }
+.wl-couv-photo{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.wl-couv-voile{
+  position:absolute; left:0; right:0; bottom:0; height:62%;
+  background:linear-gradient(180deg, rgba(8,12,32,0) 0%, rgba(8,12,32,.8) 100%);
+}
+.wl-couv-texte{
+  position:absolute; left:${S.xl}px; right:${S.xl}px; bottom:46px;
+  color:#fff; display:flex; flex-direction:column; gap:4px;
+}
+.wl-couv-org{ font-size:12.5px; font-weight:600; opacity:.92; line-height:1.4; }
+.wl-couv-texte h1{
+  margin:0; font-size:30px; font-weight:800; letter-spacing:-.02em; line-height:1.12;
+  overflow-wrap:anywhere;
+}
+.wl-logo-flottant{
+  width:60px; height:60px; margin:-30px 0 0 ${S.xl}px; position:relative;
+  background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(16,24,40,.16);
+  display:flex; align-items:center; justify-content:center; padding:7px; box-sizing:border-box;
+}
+.wl-logo-flottant img, .wl-logo-carre img{ max-width:100%; max-height:100%; object-fit:contain; }
+.wl-intro{ padding:${S.md}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.lg}px; }
+.wl-devise{ margin:0; font-size:16px; line-height:1.55; color:${C.textMuted}; }
+
+/* ---- C : couleur ---- */
+.wl-bloc{
+  background:var(--teinte); color:#fff; padding:28px ${S.xl}px 26px;
+  display:flex; flex-direction:column; gap:20px; min-height:clamp(380px, 54vh, 470px); box-sizing:border-box;
+}
+.wl-bloc-haut{ display:flex; align-items:center; justify-content:space-between; gap:${S.md}px; }
+.wl-logo-carre{
+  width:52px; height:52px; border-radius:14px; background:#fff; padding:6px; box-sizing:border-box;
+  display:flex; align-items:center; justify-content:center; flex-shrink:0;
+}
+.wl-type{ font-size:12px; font-weight:600; background:rgba(255,255,255,.16); padding:6px 12px; border-radius:999px; }
+.wl-bloc-titre{ margin-top:auto; display:flex; flex-direction:column; gap:8px; }
+.wl-bloc-titre > span:first-child{ font-size:14px; font-weight:600; opacity:.85; }
+.wl-bloc-titre h1{
+  margin:0; font-size:60px; font-weight:900; letter-spacing:-.04em; line-height:.98;
+  overflow-wrap:anywhere;
+}
+.wl-bloc-titre h1.is-long{ font-size:42px; }
+.wl-bloc-org{ font-size:14px; opacity:.85; line-height:1.4; }
+.wl-bloc-devise{ margin:0; font-size:19px; line-height:1.38; font-weight:600; max-width:24ch; }
+.wl-reperes{ display:flex; gap:24px; flex-wrap:wrap; border-top:1px solid rgba(255,255,255,.25); padding-top:16px; }
+.wl-reperes div{ display:flex; flex-direction:column; }
+.wl-reperes strong{ font-size:20px; font-weight:700; }
+.wl-reperes strong.is-texte{ font-size:15px; }
+.wl-reperes span{ font-size:12px; opacity:.85; }
+
+/* ---- Prochain événement ---- */
+.wl-evt{
+  display:flex; align-items:center; gap:12px;
+  background:${C.surface}; border:1px solid ${C.border}; border-radius:16px; padding:12px 14px;
+}
+.wl-evt-icone{
+  width:40px; height:40px; border-radius:12px; flex-shrink:0;
+  background:color-mix(in srgb, var(--teinte) 10%, white); color:var(--teinte);
+  display:flex; align-items:center; justify-content:center;
+}
+.wl-evt strong{ display:block; font-size:14px; }
+.wl-evt em{ display:block; font-style:normal; font-size:12.5px; color:${C.textSubtle}; margin-top:1px; }
+
+/* ---- Actions ---- */
+.wl-actions{
+  padding:${S.xl}px; display:flex; flex-direction:column; gap:10px; margin-top:auto;
+}
 .wl-btn{
   display:flex; align-items:center; justify-content:center; gap:10px;
-  width:100%; padding:16px 0; border-radius:${R.lg}px;
-  font-family:inherit; font-size:16px; font-weight:600; cursor:pointer;
-  transition:transform .12s ease, box-shadow .18s ease, background .18s ease;
+  width:100%; min-height:52px; border-radius:14px; cursor:pointer;
+  font-family:inherit; font-size:16px; font-weight:600;
+  transition:transform .12s ease, filter .18s ease, background .18s ease;
 }
 .wl-btn:active{ transform:translateY(1px); }
-.wl-btn-primary{
-  background:${C.primary}; color:#fff; border:none; box-shadow:${SHADOW.sm};
+.wl-btn-primaire{ background:var(--teinte); color:#fff; border:none; box-shadow:${SHADOW.sm}; }
+.wl-btn-primaire:hover{ filter:brightness(.92); }
+.wl-btn-contour{ background:${C.surface}; color:var(--teinte); border:1.5px solid ${C.border}; }
+.wl-btn-contour:hover{ border-color:var(--teinte); }
+.wl-liens{ display:flex; justify-content:center; gap:${S.lg}px; flex-wrap:wrap; }
+.wl-lien{
+  display:flex; align-items:center; gap:6px; background:none; border:none; cursor:pointer;
+  font-family:inherit; font-size:13.5px; font-weight:600; color:${C.textMuted}; padding:11px 2px;
 }
-.wl-btn-primary:hover{ background:${C.primaryDark}; box-shadow:${SHADOW.md}; }
-.wl-btn-outline{
-  background:${C.surface}; color:${C.success};
-  border:1.5px solid ${C.success}55;
-}
-.wl-btn-outline:hover{ background:${C.successSoft}; border-color:${C.success}; }
-
-/* ---- Liens secondaires ---- */
-.wl-liens{
-  display:flex; align-items:center; justify-content:center;
-  gap:${S.xs}px; flex-wrap:wrap;
-}
-.wl-btn-creation{
+.wl-lien:hover{ color:var(--teinte); }
+.wl-creation{
   display:flex; align-items:center; justify-content:center; gap:8px;
-  width:100%; margin-top:${S.lg}px; padding:13px 0;
-  background:${PALETTE.blue50}; border:1.5px dashed ${C.primary}55;
-  border-radius:${R.lg}px; cursor:pointer;
-  font-family:inherit; font-size:13.5px; font-weight:600; color:${C.primary};
-  transition:background .18s ease, border-color .18s ease;
+  width:100%; margin-top:${S.sm}px; padding:13px 0;
+  background:${C.bg}; border:1.5px dashed ${C.border}; border-radius:${R.lg}px; cursor:pointer;
+  font-family:inherit; font-size:13.5px; font-weight:600; color:${C.textMuted};
 }
-.wl-btn-creation:hover{ background:${PALETTE.blue100}; border-color:${C.primary}; }
-
-.wl-sep{
-  width:1px; height:16px; background:${C.border}; flex-shrink:0;
-}
-@media (max-width:440px){
-  .wl-liens{ flex-direction:column; gap:0; }
-  .wl-sep{ display:none; }
-}
-.wl-btn-texte{
-  background:transparent; color:${C.textMuted};
-  border:none; font-size:13.5px; font-weight:600;
-  padding:11px ${S.md}px; width:auto; white-space:nowrap;
-}
-.wl-btn-texte:hover{ color:${C.primary}; }
-
-/* ---- Atout ---- */
-.wl-atout{
-  display:flex; align-items:flex-start; gap:${S.md}px;
-  background:${PALETTE.blue50}; border:1px solid ${PALETTE.blue100};
-  border-radius:${R.lg}px; padding:${S.lg}px; margin-top:${S.sm}px;
-  animation:wlIn .32s ease;
-}
-.wl-atout-icon{
-  width:40px; height:40px; border-radius:${R.md}px; flex-shrink:0;
-  background:${C.surface}; color:${C.primary};
-  display:flex; align-items:center; justify-content:center;
-  box-shadow:${SHADOW.xs};
-}
-.wl-atout-titre{ font-size:14.5px; font-weight:600; }
-.wl-atout-texte{ font-size:13.5px; color:${C.textMuted}; line-height:1.55; margin-top:3px; }
-
-/* ---- Points ---- */
-.wl-dots{ display:flex; justify-content:center; gap:7px; margin-top:${S.sm}px; }
-.wl-dot{
-  width:7px; height:7px; border-radius:50%; border:none; padding:0;
-  background:${PALETTE.grey300}; cursor:pointer; transition:all .22s ease;
-}
-.wl-dot.is-on{ width:22px; border-radius:4px; background:${C.primary}; }
-
-@keyframes wlIn{ from{ opacity:0; transform:translateY(6px); } to{ opacity:1; transform:none; } }
-*:focus-visible{ outline:2px solid ${C.primary}; outline-offset:2px; }
+.wl-creation:hover{ border-color:var(--teinte); color:var(--teinte); }
+*:focus-visible{ outline:2px solid var(--teinte, ${C.primary}); outline-offset:2px; }
 `;

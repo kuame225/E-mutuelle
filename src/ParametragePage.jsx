@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Save, Loader2, CheckCircle2, AlertCircle, Building2, Receipt,
   Gift, ShieldAlert, Target, RotateCcw, Info, Image as ImageIcon,
-  Upload, Trash2, Blocks, Check, ShieldCheck, BellRing, DatabaseZap,
+  Upload, Trash2, Blocks, Check, ShieldCheck, BellRing, DatabaseZap, Smartphone,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./useParametrage";
 import { consigner, EVENEMENTS } from "./journal";
 import SauvegardeDonnees from "./SauvegardeDonnees";
+import { deviseParDefaut, COULEURS_ACCUEIL, COULEUR_ACCUEIL_DEFAUT } from "./accueil";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const BUCKET_LOGOS = "logos-organisations";
@@ -26,11 +27,13 @@ export default function ParametragePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [logoEnCours, setLogoEnCours] = useState(false);
+  const [couvEnCours, setCouvEnCours] = useState(false);
   const [succes, setSucces] = useState(false);
   const [erreur, setErreur] = useState("");
   const [slug, setSlug] = useState("");
   const [lienCopie, setLienCopie] = useState(false);
   const fichierRef = useRef(null);
+  const couvRef = useRef(null);
 
   useEffect(() => {
     // L'organisation active n'est pas encore connue au tout premier rendu :
@@ -70,6 +73,11 @@ export default function ParametragePage() {
     if (params.nom_mutuelle.trim().length > 20)
       return "Le sigle doit rester court : 20 caractères au maximum.";
     if (!params.prefixe_matricule?.trim()) return "Le préfixe de matricule est obligatoire.";
+    if ((params.devise || "").trim().length > 140)
+      return "La devise doit rester courte : 140 caractères au maximum.";
+    if (params.annee_fondation != null && params.annee_fondation !== ""
+        && (params.annee_fondation < 1800 || params.annee_fondation > new Date().getFullYear()))
+      return "L'année de fondation semble incorrecte.";
     // Zéro est une valeur légitime : l'organisation n'applique pas de
     // cotisation (une ONG, par exemple). Le plancher de 100 ne
     // s'applique donc qu'à partir du moment où une cotisation existe,
@@ -201,6 +209,28 @@ export default function ParametragePage() {
     setLogoEnCours(false);
     maj("logo_url", url);
     if (fichierRef.current) fichierRef.current.value = "";
+  }
+
+  async function televerserCouverture(e) {
+    const fichier = e.target.files?.[0];
+    if (!fichier) return;
+    if (!fichier.type.startsWith("image/")) { setErreur("Le fichier doit être une image."); return; }
+    if (fichier.size > 5 * 1024 * 1024) { setErreur("Photo trop lourde (5 Mo maximum)."); return; }
+
+    setCouvEnCours(true);
+    setErreur("");
+    const ext = fichier.name.split(".").pop().toLowerCase();
+    // Même dossier que le logo, propre à l'organisation
+    const chemin = `${orgId}/couverture.${ext}`;
+    const { error: upErr } = await supabase.storage
+      .from(BUCKET_LOGOS)
+      .upload(chemin, fichier, { upsert: true, contentType: fichier.type });
+    setCouvEnCours(false);
+    if (upErr) { setErreur("Échec du téléversement de la photo : " + upErr.message); return; }
+
+    const { data } = supabase.storage.from(BUCKET_LOGOS).getPublicUrl(chemin);
+    maj("photo_couverture_url", `${data.publicUrl}?v=${Date.now()}`);
+    if (couvRef.current) couvRef.current.value = "";
   }
 
   function retirerLogo() {
@@ -406,6 +436,101 @@ export default function ParametragePage() {
           </span>
         </div>
       </Section>
+
+
+      {/* ---- Écran d'accueil ----
+          Affiché seulement une fois accueil_organisation.sql exécuté. */}
+      {"photo_couverture_url" in initial && (
+        <Section Icon={Smartphone} titre="Écran d'accueil"
+          aide="Ce que voit une personne qui ouvre le lien de votre organisation, avant de se connecter.">
+
+          <div className="pm-champ">
+            <label className="pm-label">Devise (phrase d'accueil)</label>
+            <input
+              value={params.devise || ""}
+              onChange={(e) => maj("devise", e.target.value.slice(0, 140))}
+              placeholder={deviseParDefaut(paramsActifs.type_organisation || "mutuelle")}
+              className="pm-input"
+            />
+            <span className="pm-aide">
+              Affichée sous « Bienvenue ». Laissez vide pour la phrase proposée (en gris),
+              adaptée à votre type d'organisation. 140 caractères au maximum.
+            </span>
+          </div>
+
+          <div className="pm-champ">
+            <label className="pm-label">Photo de couverture</label>
+            <div className="pm-couv-zone">
+              <div className="pm-couv-apercu" style={{ background: params.couleur_accueil || COULEUR_ACCUEIL_DEFAUT }}>
+                {params.photo_couverture_url
+                  ? <img src={params.photo_couverture_url} alt="Photo de couverture" />
+                  : <span>Sans photo : le haut de l'écran prend votre couleur</span>}
+              </div>
+              <div className="pm-logo-actions">
+                <button className="pm-btn-fichier" onClick={() => couvRef.current?.click()} disabled={couvEnCours}>
+                  {couvEnCours
+                    ? <><Loader2 size={15} className="pm-spin" /> Téléversement…</>
+                    : <><Upload size={15} /> {params.photo_couverture_url ? "Changer la photo" : "Choisir une photo"}</>}
+                </button>
+                {params.photo_couverture_url && (
+                  <button className="pm-lien-danger" onClick={() => maj("photo_couverture_url", null)} disabled={couvEnCours}>
+                    <Trash2 size={13} /> Retirer
+                  </button>
+                )}
+                <span className="pm-aide">
+                  Votre siège, votre équipe, un rassemblement… Format paysage, 1200 pixels de large
+                  au moins, 5 Mo maximum. Évitez les photos où l'on reconnaît des personnes qui
+                  n'ont pas donné leur accord : l'écran d'accueil est visible de tous.
+                </span>
+              </div>
+              <input ref={couvRef} type="file" accept="image/*" onChange={televerserCouverture} style={{ display: "none" }} />
+            </div>
+          </div>
+
+          <div className="pm-champ">
+            <span className="pm-label">Couleur</span>
+            <div className="pm-nuancier">
+              {COULEURS_ACCUEIL.map((c) => {
+                const on = (params.couleur_accueil || COULEUR_ACCUEIL_DEFAUT).toUpperCase() === c.toUpperCase();
+                return (
+                  <button key={c} type="button" className={`pm-nuance ${on ? "is-on" : ""}`}
+                    style={{ background: c }} onClick={() => maj("couleur_accueil", c)} aria-label={`Couleur ${c}`}>
+                    {on && <Check size={15} />}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="pm-aide">Boutons de l'écran d'accueil, et tout le haut de l'écran quand il n'y a pas de photo.</span>
+          </div>
+
+          <div className="pm-duo">
+            <div className="pm-champ">
+              <label className="pm-label">Année de fondation</label>
+              <input
+                type="number" min={1800} max={new Date().getFullYear()}
+                value={params.annee_fondation ?? ""}
+                onChange={(e) => maj("annee_fondation", e.target.value === "" ? null : parseInt(e.target.value) || null)}
+                placeholder="Ex : 1998" className="pm-input"
+              />
+              <span className="pm-aide">Facultatif — affichée quand il n'y a pas de photo.</span>
+            </div>
+          </div>
+
+          <div className="pm-modules">
+            <button
+              className={`pm-module ${params.accueil_agenda_public ? "is-on" : ""}`}
+              onClick={() => maj("accueil_agenda_public", !params.accueil_agenda_public)}
+              aria-pressed={!!params.accueil_agenda_public}
+            >
+              <span className="pm-case">{params.accueil_agenda_public && <Check size={14} />}</span>
+              <span className="pm-module-text">
+                <strong>Afficher le prochain événement de l'agenda</strong>
+                <em>Son titre et sa date, visibles par toute personne qui ouvre le lien.</em>
+              </span>
+            </button>
+          </div>
+        </Section>
+      )}
 
       {/* ---- Modules ---- */}
       <Section Icon={Blocks} titre="Fonctions activées"
@@ -995,6 +1120,26 @@ const CSS = `
 .pm-pastille{ width:10px; height:10px; border-radius:50%; flex-shrink:0; }
 .pm-frise-liste strong{ font-weight:600; min-width:130px; }
 .pm-frise-liste em{ font-style:normal; color:${C.textSubtle}; }
+
+
+/* ---- Écran d'accueil ---- */
+.pm-couv-zone{
+  display:flex; align-items:flex-start; gap:${S.lg}px;
+  background:${C.bg}; border-radius:${R.lg}px; padding:${S.lg}px; flex-wrap:wrap;
+}
+.pm-couv-apercu{
+  width:200px; aspect-ratio:16 / 10; border-radius:${R.md}px; overflow:hidden; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  color:#fff; font-size:12px; font-weight:600; padding:0; box-sizing:border-box;
+}
+.pm-couv-apercu span{ padding:12px; line-height:1.4; }
+.pm-couv-apercu img{ width:100%; height:100%; object-fit:cover; }
+.pm-nuancier{ display:flex; gap:8px; flex-wrap:wrap; }
+.pm-nuance{
+  width:36px; height:36px; border-radius:10px; border:none; cursor:pointer; color:#fff;
+  display:flex; align-items:center; justify-content:center; padding:0;
+}
+.pm-nuance.is-on{ box-shadow:0 0 0 2px #fff, 0 0 0 4px ${C.text}; }
 
 /* ---- Divers ---- */
 .pm-skel{

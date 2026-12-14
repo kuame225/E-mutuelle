@@ -8,6 +8,7 @@ import { supabase } from "./supabaseClient";
 import { TYPES_ORGANISATION, motPourType } from "./vocabulaire";
 import { rafraichirIdentite } from "./useParametrage";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
+import { deviseParDefaut, discoursConnexion } from "./accueil";
 
 // Inscription avec Google : le navigateur part chez Google puis revient
 // sur une page neuve. Tout ce qui a été saisi est donc mis de côté ici,
@@ -166,15 +167,32 @@ function PanneauRecap({ type, sigle, nom, secteur, localite, modules }) {
 // plus le seul écran resté au style plus sobre du reste de l'application.
 // Une seule <style>{CSS}</style>, hissée ici plutôt que répétée à
 // chacun des six écrans du parcours.
-function PageInscription({ children }) {
+// Les types mis en avant sur le panneau de présentation, chacun avec sa
+// couleur. Les autres types restent proposés à droite, dans le parcours.
+const TYPES_VITRINE = [
+  { id: "mutuelle", nom: "Mutuelle", couleur: "#1E3A8A" },
+  { id: "association", nom: "Association", couleur: "#B45309" },
+  { id: "eglise", nom: "Église", couleur: "#5B21B6" },
+  { id: "cooperative", nom: "Coopérative", couleur: "#2E7D32" },
+  { id: "avec", nom: "AVEC", couleur: "#0E7490" },
+  { id: "ong", nom: "ONG", couleur: "#BE185D" },
+];
+
+// Panneau de présentation de Babamoo + contenu de l'étape à droite.
+// Le visiteur choisit son type sur le panneau : l'aperçu change (devise,
+// atouts), et, à la première étape, le choix est repris dans le parcours.
+function PageInscription({ children, type = null, onType = null }) {
+  const [survol, setSurvol] = useState(null);
+  const idApercu = survol || type || "eglise";
+  const vitrine = TYPES_VITRINE.find((t) => t.id === idApercu)
+    || { id: idApercu, nom: "Votre organisation", couleur: C.primary };
+  const discours = discoursConnexion(idApercu, "Votre organisation");
+
   return (
     <div className="io-shell-duo">
       <style>{CSS}</style>
 
       <aside className="io-marque">
-        <div className="io-marque-glow io-marque-glow-1" />
-        <div className="io-marque-glow io-marque-glow-2" />
-
         <div className="io-marque-contenu">
           <div className="io-marque-mark">
             <div className="io-marque-logo">
@@ -184,29 +202,54 @@ function PageInscription({ children }) {
           </div>
 
           <h1 className="io-marque-titre">
-            Votre organisation,<br />prête en quelques minutes.
+            L'espace en ligne de votre organisation, prêt en quelques minutes.
           </h1>
           <p className="io-marque-sous">
-            Cotisations, membres et activités : tout ce que vous gérez
-            aujourd'hui à la main, réuni au même endroit.
+            Membres, cotisations, reçus, paiements Mobile Money : Babamoo s'adapte à votre
+            type d'organisation, avec ses mots et ses fonctions.
           </p>
 
-          <ul className="io-marque-atouts">
-            <li>
-              <span className="io-marque-icone"><ShieldCheck size={16} /></span>
-              Chaque organisation isolée et sécurisée
-            </li>
-            <li>
-              <span className="io-marque-icone"><Sliders size={16} /></span>
-              Un espace déjà adapté à votre type d'organisation
-            </li>
-            <li>
-              <span className="io-marque-icone"><CheckCircle2 size={16} /></span>
-              Gratuit pour votre organisation, sans engagement
-            </li>
-          </ul>
+          <div className="io-vitrine">
+            <span className="io-vitrine-label">Vous êtes…</span>
+            <div className="io-vitrine-types">
+              {TYPES_VITRINE.map((t) => {
+                const on = t.id === (type || null);
+                return (
+                  <button
+                    key={t.id} type="button"
+                    className={`io-vitrine-type ${on ? "is-on" : ""}`}
+                    style={{ "--teinte": t.couleur }}
+                    onMouseEnter={() => setSurvol(t.id)}
+                    onMouseLeave={() => setSurvol(null)}
+                    onFocus={() => setSurvol(t.id)}
+                    onBlur={() => setSurvol(null)}
+                    onClick={() => onType && onType(t.id)}
+                    disabled={!onType && !on}
+                    aria-pressed={on}
+                  >
+                    {t.nom}
+                  </button>
+                );
+              })}
+            </div>
 
-          <IllustrationTableauBord />
+            <div className="io-apercu" style={{ "--teinte": vitrine.couleur }}>
+              <span className="io-apercu-type">Espace {vitrine.nom.toLowerCase() === "avec" ? "AVEC" : vitrine.nom}</span>
+              <strong className="io-apercu-devise">« {deviseParDefaut(idApercu)} »</strong>
+              <ul>
+                {discours.atouts.map(([, texte]) => (
+                  <li key={texte}>
+                    <span className="io-apercu-coche"><CheckCircle2 size={14} /></span>
+                    {texte}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <p className="io-vitrine-note">
+              <ShieldCheck size={14} /> Chaque organisation a son espace, isolé et sécurisé.
+            </p>
+          </div>
         </div>
       </aside>
 
@@ -228,103 +271,6 @@ function PageInscription({ children }) {
  * échoue (sigle déjà pris, par exemple), la personne garde sa session :
  * on lui redemande seulement un sigle, sans repasser par le mot de passe.
  */
-function IllustrationTableauBord() {
-  return (
-    <div className="illus-scene" aria-hidden="true">
-      <div className="illus-laptop">
-        <div className="illus-laptop-ecran">
-          <div className="illus-barre-titre"><span /><span /><span /></div>
-
-          <div className="illus-vue illus-vue-a">
-            <div className="illus-titre-ecran">Tableau de bord</div>
-            <div className="illus-stats">
-              <div className="illus-stat">
-                <span className="illus-stat-val">250</span>
-                <span className="illus-stat-label">Membres</span>
-              </div>
-              <div className="illus-stat">
-                <span className="illus-stat-val">2 450 000</span>
-                <span className="illus-stat-label">FCFA</span>
-              </div>
-              <div className="illus-stat">
-                <span className="illus-stat-val">15</span>
-                <span className="illus-stat-label">Prestations</span>
-              </div>
-            </div>
-            <div className="illus-corps">
-              <div className="illus-lignes">
-                <div className="illus-lignes-titre">Activités récentes</div>
-                <div className="illus-ligne"><span className="illus-puce illus-puce-verte" />Paiement cotisation — Mai 2026</div>
-                <div className="illus-ligne"><span className="illus-puce illus-puce-bleue" />Demande de promotion — K. Marie</div>
-                <div className="illus-ligne"><span className="illus-puce illus-puce-orange" />Réunion Conseil d'administration</div>
-              </div>
-              <div className="illus-donut-bloc">
-                <div className="illus-lignes-titre">Répartition</div>
-                <svg viewBox="0 0 36 36" className="illus-donut">
-                  <circle className="illus-donut-fond" cx="18" cy="18" r="15.5" />
-                  <circle className="illus-donut-remplissage" cx="18" cy="18" r="15.5" />
-                </svg>
-              </div>
-            </div>
-          </div>
-
-          <div className="illus-vue illus-vue-b">
-            <div className="illus-titre-ecran">Évolution des cotisations</div>
-            <div className="illus-stats">
-              <div className="illus-stat">
-                <span className="illus-stat-val">98%</span>
-                <span className="illus-stat-label">À jour</span>
-              </div>
-              <div className="illus-stat">
-                <span className="illus-stat-val">12</span>
-                <span className="illus-stat-label">Formations</span>
-              </div>
-            </div>
-            <div className="illus-barres-bloc">
-              <div className="illus-barres">
-                <div className="illus-barre-1" />
-                <div className="illus-barre-2" />
-                <div className="illus-barre-3" />
-                <div className="illus-barre-4" />
-              </div>
-              <div className="illus-barres-legende">
-                <span>2024</span><span>2025</span><span>2026</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="illus-laptop-base" />
-      </div>
-
-      <div className="illus-phone">
-        <div className="illus-phone-statut">
-          <span>9:41</span>
-          <span className="illus-phone-statut-icones">
-            <span className="illus-phone-signal"><span /><span /><span /></span>
-            <span className="illus-phone-batterie" />
-          </span>
-        </div>
-        <div className="illus-phone-ecran">
-          <div className="illus-phone-salut">Bonjour Koffi 👋</div>
-          <div className="illus-phone-notif">
-            <div className="illus-phone-notif-icone">✓</div>
-            <div>
-              <div className="illus-phone-notif-titre">Demande validée</div>
-              <div className="illus-phone-notif-texte">Votre aide sociale a été acceptée</div>
-            </div>
-          </div>
-          <div className="illus-phone-carte">
-            <div className="illus-phone-val">250</div>
-            <div className="illus-phone-label">membres actifs</div>
-          </div>
-          <div className="illus-phone-bouton">Voir mes notifications</div>
-          <div className="illus-phone-nav" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function InscriptionOrganisationScreen({ onBack, reprise = null }) {
   // Le choix du type vient en premier : il détermine le vocabulaire et les
   // modules de toute l'organisation, et donne au formulaire suivant des
@@ -587,7 +533,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
   /* ---------------- Choix du type ---------------- */
   if (etape === "type") {
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-page">
           <BarreEtapes etapeActuelle="type" />
           <div className="io-carte io-carte-large">
@@ -639,7 +585,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
 
   if (etape === "reprise") {
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-carte io-carte-centree">
           <div className="io-icone"><Loader2 size={28} className="io-spin" /></div>
           <h1 className="io-titre">Création de l'espace {sigle}…</h1>
@@ -653,7 +599,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
 
   if (etape === "succes") {
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-carte io-carte-centree">
           <div className="io-icone io-icone-ok"><CheckCircle2 size={30} /></div>
           <h1 className="io-titre">Demande envoyée</h1>
@@ -678,7 +624,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
 
   if (etape === "sigle_seul") {
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-carte">
           <div className="io-icone"><Building2 size={26} /></div>
           <h1 className="io-titre">Un autre sigle</h1>
@@ -718,7 +664,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
     const optionnels = Object.entries(LABELS_MODULES).filter(([cle]) => !modules[cle]);
 
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-page">
           <BarreEtapes etapeActuelle="modules" />
           <div className="io-layout-duo">
@@ -810,7 +756,7 @@ export default function InscriptionOrganisationScreen({ onBack, reprise = null }
     const modulesActifs = Object.entries(LABELS_MODULES).filter(([cle]) => modules[cle]);
 
     return (
-      <PageInscription>
+      <PageInscription type={type} onType={etape === "type" ? setType : null}>
         <div className="io-page">
           <BarreEtapes etapeActuelle="recapitulatif" />
           <div className="io-layout-duo">
@@ -1033,211 +979,51 @@ const CSS = `
 .io-marque{
   display:flex; flex-direction:column; justify-content:center;
   position:relative; overflow:hidden;
-  background:linear-gradient(150deg, ${PALETTE.blue900} 0%, ${PALETTE.blue800} 55%, ${PALETTE.blue600} 130%);
-  color:#fff; padding:${S.xl}px ${S.lg}px;
+  background:${C.surface}; color:${C.text};
+  border-bottom:1px solid ${C.border};
+  padding:${S.xl}px ${S.lg}px;
 }
-@media (min-width:960px){ .io-marque{ align-items:center; padding:${S.xxxl}px; } }
-.io-marque-glow{ position:absolute; border-radius:50%; filter:blur(4px); }
-.io-marque-glow-1{ width:280px; height:280px; right:-90px; top:-90px; background:rgba(255,255,255,.06); }
-.io-marque-glow-2{ width:200px; height:200px; left:-70px; bottom:-60px; background:rgba(255,255,255,.05); }
 @media (min-width:960px){
-  .io-marque-glow-1{ width:420px; height:420px; right:-140px; top:-120px; }
-  .io-marque-glow-2{ width:300px; height:300px; left:-100px; bottom:-90px; }
+  .io-marque{ align-items:center; padding:${S.xxxl}px; border-bottom:none; border-right:1px solid ${C.border}; }
 }
-.io-marque-contenu{ position:relative; z-index:1; max-width:600px; margin:0 auto; width:100%; }
+.io-marque-contenu{ position:relative; z-index:1; max-width:560px; margin:0 auto; width:100%; }
 .io-marque-mark{ display:flex; align-items:center; gap:10px; margin-bottom:${S.lg}px; }
-@media (min-width:960px){ .io-marque-mark{ margin-bottom:${S.xxxl}px; } }
+@media (min-width:960px){ .io-marque-mark{ margin-bottom:${S.xxl}px; } }
 .io-marque-logo{
   width:36px; height:36px; border-radius:${R.md}px; flex-shrink:0;
-  background:#fff; display:flex; align-items:center; justify-content:center; padding:4px;
+  background:#fff; border:1px solid ${C.border}; display:flex; align-items:center; justify-content:center; padding:4px;
 }
 .io-marque-logo img{ width:100%; height:100%; object-fit:contain; }
-.io-marque-nom{ font-size:16px; font-weight:700; letter-spacing:.02em; }
-.io-marque-titre{ font-size:22px; font-weight:700; line-height:1.25; letter-spacing:-.02em; margin:0 0 ${S.sm}px; }
-@media (min-width:960px){ .io-marque-titre{ font-size:34px; margin-bottom:${S.lg}px; } }
-.io-marque-sous{ font-size:13.5px; line-height:1.55; opacity:.85; margin:0 0 ${S.lg}px; max-width:36ch; }
-@media (min-width:960px){ .io-marque-sous{ font-size:15.5px; margin-bottom:${S.xxxl}px; } }
-.io-marque-atouts{ list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:${S.sm}px; }
-@media (min-width:960px){ .io-marque-atouts{ gap:${S.md}px; } }
-.io-marque-atouts li{ display:flex; align-items:center; gap:${S.sm}px; font-size:12.5px; opacity:.92; }
-@media (min-width:960px){ .io-marque-atouts li{ font-size:14px; } }
-.io-marque-icone{
-  width:28px; height:28px; border-radius:${R.sm}px; flex-shrink:0;
-  background:rgba(255,255,255,.12); display:flex; align-items:center; justify-content:center;
-}
+.io-marque-nom{ font-size:17px; font-weight:800; letter-spacing:.01em; color:${C.primary}; }
+.io-marque-titre{ font-size:22px; font-weight:800; line-height:1.18; letter-spacing:-.025em; margin:0 0 ${S.sm}px; }
+@media (min-width:960px){ .io-marque-titre{ font-size:38px; margin-bottom:${S.lg}px; } }
+.io-marque-sous{ font-size:13.5px; line-height:1.55; color:${C.textMuted}; margin:0; max-width:46ch; }
+@media (min-width:960px){ .io-marque-sous{ font-size:16.5px; } }
 
-/* ---- Illustration animée (décorative, aucune vraie donnée) ---- */
-/* Écrans blancs, comme de vraies captures — coque sombre pour se
-   détacher du panneau bleu derrière. Les deux appareils sont ancrés au
-   même bas (bottom:0) plutôt que l'un depuis le haut et l'autre depuis
-   le bas : sans ça, garantir leur alignement exige un calcul de pixels
-   fragile, jamais vérifiable sans pouvoir observer le rendu réel. */
-.illus-scene{
-  position:relative; margin-top:${S.xxxl}px; height:300px;
-  display:none;
+/* Choix du type et aperçu : sur grand écran seulement */
+.io-vitrine{ display:none; }
+@media (min-width:960px){ .io-vitrine{ display:flex; flex-direction:column; gap:${S.md}px; margin-top:${S.xxl}px; } }
+.io-vitrine-label{ font-size:13px; font-weight:700; color:${C.textSubtle}; }
+.io-vitrine-types{ display:flex; gap:8px; flex-wrap:wrap; }
+.io-vitrine-type{
+  font-family:inherit; font-size:14px; font-weight:600; padding:10px 16px; border-radius:999px;
+  border:1.5px solid ${C.border}; background:${C.surface}; color:${C.textMuted}; cursor:pointer;
+  transition:all .16s ease;
 }
-@media (min-width:960px){ .illus-scene{ display:block; } }
-
-.illus-laptop{
-  position:absolute; left:0; bottom:0; width:420px;
-  filter:drop-shadow(0 22px 40px rgba(0,0,0,.45));
+.io-vitrine-type:not(.is-on):hover:not(:disabled){ border-color:var(--teinte); color:var(--teinte); }
+.io-vitrine-type.is-on{ background:var(--teinte); border-color:var(--teinte); color:#fff; }
+.io-vitrine-type:disabled{ cursor:default; }
+.io-apercu{
+  margin-top:${S.sm}px; background:${C.bg}; border-radius:20px; padding:22px 24px;
+  display:flex; flex-direction:column; gap:12px; border-top:4px solid var(--teinte);
+  transition:border-color .2s ease;
 }
-.illus-laptop-ecran{
-  position:relative; height:250px; background:#fff;
-  border:3px solid #12172A; border-bottom:2px solid #2A3352;
-  border-radius:10px 10px 0 0;
-  overflow:hidden; padding:16px 18px;
-}
-.illus-laptop-base{
-  position:relative; height:20px; margin:0 -16px;
-  background:linear-gradient(180deg, #1E2648, #10142A);
-  border:3px solid #12172A; border-top:none;
-  border-radius:6px 6px 18px 18px;
-}
-.illus-laptop-base::after{
-  content:""; position:absolute; left:50%; top:5px; transform:translateX(-50%);
-  width:60px; height:3px; background:#3A4368; border-radius:2px;
-}
-.illus-barre-titre{ display:flex; gap:5px; margin-bottom:14px; }
-.illus-barre-titre span{
-  width:8px; height:8px; border-radius:50%; background:${PALETTE.grey200};
-}
-
-.illus-vue{ position:absolute; inset:42px 18px 16px; }
-.illus-vue-a{ animation:illusVueA 10s ease-in-out infinite; }
-.illus-vue-b{ animation:illusVueB 10s ease-in-out infinite; }
-@keyframes illusVueA{
-  0%,40%{ opacity:1; } 50%,90%{ opacity:0; } 100%{ opacity:1; }
-}
-@keyframes illusVueB{
-  0%,40%{ opacity:0; } 50%,90%{ opacity:1; } 100%{ opacity:0; }
-}
-
-.illus-titre-ecran{ font-size:15px; font-weight:700; margin-bottom:14px; color:${C.text}; }
-.illus-stats{ display:flex; gap:26px; margin-bottom:16px; }
-.illus-stat{ display:flex; flex-direction:column; }
-.illus-stat-val{ font-size:19px; font-weight:700; color:${C.primary}; }
-.illus-stat-label{ font-size:11px; color:${C.textSubtle}; }
-
-.illus-corps{ display:flex; gap:20px; align-items:flex-start; }
-.illus-lignes-titre{ font-size:11px; font-weight:700; color:${C.text}; margin-bottom:9px; }
-.illus-lignes{ flex:1.3; min-width:0; }
-.illus-ligne{
-  display:flex; align-items:center; gap:7px; font-size:10.5px; color:${C.textMuted};
-  padding:5px 0; border-bottom:1px solid ${C.border};
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-}
-.illus-ligne:last-child{ border-bottom:none; }
-.illus-puce{ width:6px; height:6px; border-radius:50%; flex-shrink:0; }
-.illus-puce-verte{ background:${C.success}; }
-.illus-puce-bleue{ background:${C.primary}; }
-.illus-puce-orange{ background:${C.warning}; }
-
-.illus-donut-bloc{ flex:1; display:flex; flex-direction:column; align-items:center; }
-.illus-donut{ width:78px; height:78px; }
-.illus-donut-fond{ fill:none; stroke:${PALETTE.grey200}; stroke-width:3; }
-.illus-donut-remplissage{
-  fill:none; stroke:${C.primary}; stroke-width:3; stroke-linecap:round;
-  stroke-dasharray:97.4; stroke-dashoffset:97.4;
-  transform:rotate(-90deg); transform-origin:50% 50%;
-  animation:illusDonut 3s ease-in-out infinite;
-}
-@keyframes illusDonut{
-  0%{ stroke-dashoffset:97.4; } 60%{ stroke-dashoffset:34; } 100%{ stroke-dashoffset:34; }
-}
-
-.illus-barres-bloc{ display:flex; flex-direction:column; gap:8px; }
-.illus-barres{ display:flex; align-items:flex-end; gap:10px; height:80px; }
-.illus-barres > div{ width:26px; background:${C.primary}; border-radius:3px 3px 0 0; opacity:.85; }
-.illus-barre-4{ opacity:1; }
-.illus-barre-1{ animation:illusB1 3s ease-in-out infinite; }
-.illus-barre-2{ animation:illusB2 3s ease-in-out infinite .1s; }
-.illus-barre-3{ animation:illusB3 3s ease-in-out infinite .2s; }
-.illus-barre-4{ animation:illusB4 3s ease-in-out infinite .3s; }
-@keyframes illusB1{ 0%{ height:0; } 60%,100%{ height:40%; } }
-@keyframes illusB2{ 0%{ height:0; } 60%,100%{ height:75%; } }
-@keyframes illusB3{ 0%{ height:0; } 60%,100%{ height:55%; } }
-@keyframes illusB4{ 0%{ height:0; } 60%,100%{ height:100%; } }
-.illus-barres-legende{ display:flex; gap:36px; font-size:9.5px; color:${C.textSubtle}; }
-
-.illus-phone{
-  position:absolute; left:452px; bottom:0; width:118px; height:242px;
-  background:#fff; border:3px solid #12172A;
-  border-radius:20px; padding:8px 9px 14px;
-  box-shadow:0 22px 44px -10px rgba(0,0,0,.5);
-  display:flex; flex-direction:column;
-}
-.illus-phone-statut{
-  display:flex; align-items:center; justify-content:space-between;
-  font-size:8px; font-weight:700; color:${C.text}; margin-bottom:8px; flex-shrink:0;
-}
-.illus-phone-statut-icones{ display:flex; align-items:center; gap:3px; }
-.illus-phone-signal{ display:flex; align-items:flex-end; gap:1.5px; height:7px; }
-.illus-phone-signal span{ width:2px; background:${C.text}; border-radius:1px; }
-.illus-phone-signal span:nth-child(1){ height:3px; }
-.illus-phone-signal span:nth-child(2){ height:5px; }
-.illus-phone-signal span:nth-child(3){ height:7px; }
-.illus-phone-batterie{
-  width:15px; height:7px; border:1px solid ${C.text}; border-radius:2px;
-  position:relative; margin-left:2px;
-}
-.illus-phone-batterie::after{
-  content:""; position:absolute; top:1px; left:1px; bottom:1px; width:70%;
-  background:${C.text}; border-radius:1px;
-}
-.illus-phone-ecran{ display:flex; flex-direction:column; gap:8px; flex:1; min-height:0; }
-.illus-phone-nav{
-  margin-top:auto; width:42px; height:3px; border-radius:2px;
-  background:${PALETTE.grey300}; align-self:center;
-}
-.illus-phone-salut{ font-size:10.5px; font-weight:700; color:${C.text}; }
-.illus-phone-notif{
-  display:flex; align-items:flex-start; gap:6px;
-  background:${PALETTE.blue50}; border-radius:8px; padding:7px 8px;
-}
-.illus-phone-notif-icone{
-  width:16px; height:16px; border-radius:50%; flex-shrink:0;
-  background:${C.success}; color:#fff; font-size:9px; font-weight:700;
-  display:flex; align-items:center; justify-content:center;
-}
-.illus-phone-notif-titre{ font-size:8.5px; font-weight:700; color:${C.text}; }
-.illus-phone-notif-texte{ font-size:7px; color:${C.textSubtle}; margin-top:1px; line-height:1.3; }
-.illus-phone-carte{
-  background:${C.bg}; border:1px solid ${C.border}; border-radius:8px; padding:8px;
-  display:flex; flex-direction:column; align-items:center; gap:2px;
-}
-.illus-phone-val{ font-size:18px; font-weight:700; color:${C.primary}; }
-.illus-phone-label{ font-size:8px; color:${C.textSubtle}; }
-.illus-phone-bouton{
-  margin-top:auto; background:${C.primary}; color:#fff;
-  border-radius:7px; padding:9px 0; text-align:center;
-  font-size:9.5px; font-weight:700;
-}
-
-
-.io-contenu{
-  min-height:100%; display:flex; align-items:center; justify-content:center;
-  background:linear-gradient(160deg, ${PALETTE.blue50} 0%, ${C.bg} 55%);
-  padding:${S.xl}px;
-}
-
-.io-carte{
-  width:100%; max-width:460px; background:${C.surface};
-  border:1px solid ${C.border}; border-radius:${R.xxl}px;
-  padding:${S.xxl}px ${S.xl}px; box-shadow:${SHADOW.md};
-  animation:ioIn .3s ease; position:relative; overflow:hidden;
-}
-.io-carte::before{
-  content:""; position:absolute; top:0; left:0; right:0; height:4px;
-  background:linear-gradient(90deg, ${C.primary}, ${PALETTE.blue600});
-}
-.io-carte-centree{ text-align:center; }
-.io-carte-large{ max-width:620px; }
-
-.io-page{ width:100%; max-width:920px; display:flex; flex-direction:column; align-items:center; gap:${S.lg}px; }
-.io-layout-duo{ width:100%; display:grid; grid-template-columns:1fr 300px; gap:${S.lg}px; align-items:start; }
-@media (max-width:820px){ .io-layout-duo{ grid-template-columns:1fr; } }
-.io-layout-duo .io-carte{ max-width:none; width:100%; }
+.io-apercu-type{ font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--teinte); }
+.io-apercu-devise{ font-size:20px; line-height:1.35; color:${C.text}; }
+.io-apercu ul{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
+.io-apercu li{ display:flex; align-items:center; gap:10px; font-size:14.5px; color:${C.textMuted}; }
+.io-apercu-coche{ color:var(--teinte); display:flex; flex-shrink:0; }
+.io-vitrine-note{ display:flex; align-items:center; gap:7px; font-size:12.5px; color:${C.textSubtle}; margin:0; }
 
 /* ---- Barre d'étapes ---- */
 .io-etapes{ display:flex; align-items:center; width:100%; }

@@ -110,3 +110,17 @@ export function discoursConnexion(type, organisationLaMaj) {
       };
   }
 }
+
+// Couleurs proposées pour l'écran d'accueil : toutes assez foncées pour
+// porter du texte blanc lisible.
+export const COULEURS_ACCUEIL = ["#1E3A8A", "#0F766E", "#5B21B6", "#0E7490", "#B45309", "#2E7D32", "#BE185D", "#334155"];
+export const COULEUR_ACCUEIL_DEFAUT = "#1E3A8A";
+
+const NOMS_COURTS = {
+  mutuelle: "Mutuelle", association: "Association", professionnelle: "Organisation professionnelle",
+  eglise: "Église", cooperative: "Coopérative", avec: "AVEC", ong: "ONG",
+  federation: "Fédération", reseau: "Réseau", autre: "Organisation",
+};
+export function nomCourtType(type) {
+  return NOMS_COURTS[type] || NOMS_COURTS.autre;
+}

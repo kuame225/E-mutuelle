@@ -87,9 +87,9 @@ export const MODULES = [
     aide: "Catalogue de services, partagé ou réservé au Bureau.",
   },
   {
-    id: "module_collectes",
-    label: "Cotisations exceptionnelles",
-    aide: "Collectes ponctuelles à montant fixe (événement heureux ou malheureux), même sans cotisation périodique. Inutile si une cotisation mensuelle est déjà appliquée : elles sont alors disponibles d'office.",
+    id: "module_entites",
+    label: "Entités et groupes",
+    aide: "Départements, groupes et cellules, chacun avec ses responsables et ses membres.",
   },
 ];
 
@@ -153,9 +153,7 @@ export const PARAMS_DEFAUT = {
   module_projets: false,
   module_agr: false,
   module_services: false,
-  // Collectes exceptionnelles : sans effet tant qu'une cotisation périodique
-  // est appliquée (elles sont alors toujours disponibles) — voir collecteActive().
-  module_collectes: false,
+  module_entites: false,
   // Valeur nominale d'une part sociale : pas de défaut chiffré arbitraire —
   // tant qu'elle n'est pas définie par le Bureau, l'écran l'affiche comme
   // non définie plutôt que de suggérer un montant inventé.
@@ -472,15 +470,6 @@ export function moduleActif(params, id) {
   return valeur === true;
 }
 
-// Les écrans de collecte (cotisations, moyens de paiement, paiements
-// déclarés, suivi Wave) servent dès qu'une cotisation périodique est
-// appliquée, ou que l'organisation a activé les collectes exceptionnelles
-// — une association d'entraide, par exemple, qui ne prélève rien chaque
-// mois mais lance une collecte à chaque événement.
-export function collecteActive(params) {
-  return Number(params?.montant_cotisation ?? 0) > 0 || moduleActif(params, "module_collectes");
-}
-
 // Les colonnes vides en base ne doivent pas écraser les valeurs de repli.
 // Les booléens à false sont conservés : c'est une valeur, pas une absence.
 function nettoyer(data) {
@@ -536,4 +525,4 @@ export function enteteOrganisation(params) {
     localite: params?.localite || "",
     contact: params?.contact || "",
   };
-}
+}export function collecteActive(){return true}

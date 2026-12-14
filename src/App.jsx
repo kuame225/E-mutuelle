@@ -16,6 +16,7 @@ import InscriptionOrganisationScreen, { lireInscriptionGoogleEnAttente } from ".
 import DonPubliqueScreen from "./DonPubliqueScreen";
 import VerificationRecu from "./VerificationRecu";
 import MesRecus from "./MesRecus";
+import EntitesPage, { MesGroupes } from "./EntitesPage";
 import { demanderAffichageRecu } from "./recuAMontrer";
 import { chargerBaremeCommission, commissionMembre } from "./commission";
 import LoginScreen from "./LoginScreen";
@@ -101,7 +102,7 @@ try {
 
 // Pages de l'espace membre qu'une notification peut ouvrir directement
 // (?ouvrir=…). Le paramètre est lu une seule fois puis retiré de l'adresse.
-const PAGES_OUVRABLES = ["recus_membre", "cotisations", "documents_membre"];
+const PAGES_OUVRABLES = ["recus_membre", "cotisations", "documents_membre", "mes_groupes"];
 function lirePageAOuvrir() {
   try {
     const url = new URL(window.location.href);
@@ -789,6 +790,12 @@ function Shell() {
               </PageMembre>
             )}
 
+            {page === "mes_groupes" && (
+              <PageMembre onBack={() => setPage("accueil")}>
+                <MesGroupes />
+              </PageMembre>
+            )}
+
             {page === "historique_membre" && (
               <PageMembre onBack={() => setPage("accueil")}>
                 <MembreHistorique membre={membre} />
@@ -870,6 +877,7 @@ function Shell() {
           {page === "dashboard"     && <TableauBordFinancier />}
           {page === "adhesions"     && <AdhesionsPanel />}
           {page === "membres"       && <MembresPage />}
+          {page === "entites"       && <EntitesPage />}
           {page === "cotisations"   && <CotisationsPage />}
           {page === "moyens_paiement" && <MoyensPaiementPage />}
           {page === "declarations_paiement" && <DeclarationsPaiementPage />}

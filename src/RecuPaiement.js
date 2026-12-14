@@ -208,6 +208,116 @@ export async function genererRecu({ membre, cotisation, paiement, params }) {
     + motCle(membre.nom) + "-" + motCle(cotisation.periode || "") + ".pdf");
 }
 
+/* ---------------- Reçu d'une contribution de groupe ---------------- */
+
+// Reçu d'une contribution à un appel de groupe (module Entités et
+// groupes) : même présentation que le reçu de cotisation, numéroté par
+// entité (GED-2026-00003) et vérifiable par le même QR code.
+export async function genererRecuContribution(contributionId) {
+  const { data, error } = await supabase.rpc("recu_contribution", { p_contribution: contributionId });
+  if (error) throw error;
+  const r = Array.isArray(data) ? data[0] : data;
+  if (!r) throw new Error("Reçu introuvable.");
+
+  const org = await lireParametrage();
+  const logo = await chargerImage(org.logo_url || LOGO_DEFAUT)
+    || (org.logo_url ? await chargerImage(LOGO_DEFAUT) : null);
+  const lien = adresseVerification(r.jeton);
+  const qr = await dessinerQr(lien);
+
+  const sigle = propre(org.nom_mutuelle || r.organisation || PARAMS_DEFAUT.nom_mutuelle);
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = 210, M = 16;
+  const annule = r.statut !== "confirme";
+
+  lisere(doc, 0, 0, W, 9);
+
+  // En-tête
+  const yTete = 18;
+  if (logo) {
+    carre(doc, M, yTete, 24, 24, 4, BLANC, GRIS_CLAIR);
+    try { doc.addImage(logo.data, logo.format, M + 2, yTete + 2, 20, 20, undefined, "FAST"); } catch { /* logo illisible */ }
+  } else {
+    carre(doc, M, yTete, 24, 24, 4, BLEU);
+    texte(doc, initiales(sigle), M + 12, yTete + 15, { taille: 12, gras: true, couleur: BLANC, align: "center" });
+  }
+  texte(doc, sigle, M + 30, yTete + 9, { taille: 15, gras: true, couleur: ENCRE, largeurMax: 88 });
+  texte(doc, propre(String(r.chemin || r.entite).replace(/\s*›\s*/g, " / ")), M + 30, yTete + 15, { taille: 9, couleur: GRIS, largeurMax: 88 });
+
+  texte(doc, "REÇU DE CONTRIBUTION", W - M, yTete + 8, { taille: 15, gras: true, couleur: BLEU, align: "right" });
+  const numero = "N° " + r.numero;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(9.5);
+  const lNum = doc.getTextWidth(numero) + 10;
+  carre(doc, W - M - lNum, yTete + 12, lNum, 8, 4, FOND, GRIS_CLAIR);
+  texte(doc, numero, W - M - lNum / 2, yTete + 17.4, { taille: 9.5, gras: true, couleur: ENCRE, align: "center" });
+  texte(doc, "Émis le " + dateLongue(r.enregistre_le), W - M, yTete + 27, { taille: 8.5, couleur: GRIS, align: "right" });
+
+  // Montant
+  const yMontant = 54;
+  carre(doc, M, yMontant, W - 2 * M, 38, 5, BLEU);
+  texte(doc, "Montant versé", M + 9, yMontant + 11, { taille: 10, couleur: [198, 216, 245] });
+  texte(doc, formaterMontant(r.montant) + " FCFA", M + 9, yMontant + 25, { taille: 26, gras: true, couleur: BLANC });
+  texte(doc, propre(r.appel), M + 9, yMontant + 32.5, { taille: 9, couleur: [198, 216, 245], largeurMax: 110 });
+  const solde = r.appel_montant_type === "fixe" && Number(r.total_paye) >= Number(r.appel_montant);
+  if (annule) tampon(doc, W - M - 40, yMontant + 19, "ANNULÉ", [220, 38, 38]);
+  else if (r.appel_montant_type === "fixe") tampon(doc, W - M - 40, yMontant + 19, solde ? "SOLDÉ" : "PARTIEL", solde ? VERT : ORANGE);
+
+  // Blocs
+  const yBlocs = 102;
+  const lBloc = (W - 2 * M - 8) / 2;
+  bloc(doc, M, yBlocs, lBloc, "FIDÈLE", [
+    ["Nom", propre(r.membre)],
+    r.telephone && ["Téléphone", propre(r.telephone)],
+    ["Groupe", propre(r.entite)],
+  ].filter(Boolean));
+  bloc(doc, M + lBloc + 8, yBlocs, lBloc, "VERSEMENT", [
+    ["Objet", propre(r.appel)],
+    ["Mode", formatMode(r.mode)],
+    ["Référence", propre(r.reference || "—")],
+    ["Date", dateCourte(r.date_versement)],
+  ]);
+
+  // Récapitulatif (appel à montant fixe)
+  if (r.appel_montant_type === "fixe") {
+    const yRecap = 166;
+    const du = Number(r.appel_montant || 0), paye = Number(r.total_paye || 0), reste = Math.max(0, du - paye);
+    carre(doc, M, yRecap, W - 2 * M, 30, 4, FOND, GRIS_CLAIR);
+    texte(doc, "RÉCAPITULATIF DE L'APPEL", M + 8, yRecap + 9, { taille: 8.5, gras: true, couleur: BLEU });
+    const lCol = (W - 2 * M - 16) / 3;
+    [["Montant demandé", formaterMontant(du) + " FCFA", ENCRE],
+     ["Total versé", formaterMontant(paye) + " FCFA", ENCRE],
+     ["Reste à verser", formaterMontant(reste) + " FCFA", reste ? ORANGE : VERT]].forEach(([lib, val, coul], i) => {
+      texte(doc, lib, M + 8 + i * lCol, yRecap + 17, { taille: 8.5, couleur: GRIS });
+      texte(doc, val, M + 8 + i * lCol, yRecap + 24, { taille: 12, gras: true, couleur: coul });
+    });
+  }
+
+  // Vérification
+  if (qr) {
+    const yV = 206;
+    carre(doc, M, yV, W - 2 * M, 33, 4, BLANC, GRIS_CLAIR);
+    doc.setFillColor(...BLEU); doc.roundedRect(M, yV, 2.2, 33, 1.1, 1.1, "F");
+    try { doc.addImage(qr, "PNG", M + 7, yV + 3.5, 26, 26, undefined, "FAST"); } catch { /* QR illisible */ }
+    const xT = M + 40;
+    texte(doc, "VÉRIFIER L'AUTHENTICITÉ", xT, yV + 9, { taille: 8.5, gras: true, couleur: BLEU });
+    texte(doc, "Scannez ce QR code avec un téléphone, ou ouvrez la page", xT, yV + 15, { taille: 8.3, couleur: GRIS, largeurMax: W - M - xT - 6 });
+    texte(doc, hote(lien) + "/?recu=  puis saisissez ce code :", xT, yV + 19.6, { taille: 8.3, couleur: GRIS, largeurMax: W - M - xT - 6 });
+    doc.setFont("courier", "bold"); doc.setFontSize(11.5); doc.setTextColor(...ENCRE);
+    doc.text(codeLisible(r.jeton), xT, yV + 27.5);
+  }
+  texte(doc, "Merci pour votre contribution.", W / 2, 252, { taille: 11, gras: true, couleur: BLEU, align: "center" });
+
+  const yLigne = 264;
+  doc.setDrawColor(...GRIS_CLAIR); doc.setLineWidth(0.3); doc.line(M, yLigne, W - M, yLigne);
+  texte(doc, "Reçu généré automatiquement par Babamoo pour " + sigle + " — " + propre(r.entite) + ". Document sans valeur fiscale.",
+    M, yLigne + 6.5, { taille: 7.5, couleur: GRIS, largeurMax: W - 2 * M });
+  texte(doc, "Édité le " + dateCourte(new Date()) + " à " + heure(new Date()) + "   ·   Reçu n° " + r.numero,
+    M, yLigne + 11.5, { taille: 7.5, couleur: GRIS });
+  lisere(doc, 0, 285, W, 12);
+
+  doc.save("recu-" + motCle(r.numero) + "-" + motCle(r.membre) + ".pdf");
+}
+
 /* ---------------- Dessin ---------------- */
 
 // Lisière de pagne Babamoo : fond nuit, liseré blanc, anneaux cyan,

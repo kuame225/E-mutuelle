@@ -4,10 +4,10 @@ import {
   Gift, Megaphone, Calendar, BarChart3, Settings, LogOut,
   Menu, X, ShieldAlert, ScrollText, UserCircle2, ArrowLeftRight,
   Scale, ChevronsUpDown, Check, Loader2, KeyRound, Users2, RefreshCw, Banknote,
-  FileText, ShoppingCart, Briefcase, PieChart, PiggyBank, Smartphone, ClipboardCheck, GraduationCap, Handshake, Heart, Eye, Coins, HelpCircle, HandCoins,
+  FileText, ShoppingCart, Briefcase, PieChart, PiggyBank, Smartphone, ClipboardCheck, GraduationCap, Handshake, Heart, Eye, Coins, HelpCircle, HandCoins, Network,
 } from "lucide-react";
 import {
-  useParametrage, moduleActif, collecteActive, LOGO_DEFAUT,
+  useParametrage, moduleActif, LOGO_DEFAUT,
   mesOrganisationsAdministrees, changerOrganisationActive,
 } from "./useParametrage";
 import { usePermissions } from "./usePermissions";
@@ -42,6 +42,7 @@ export const NAV_GROUPS = [
     items: [
       { id: "adhesions", label: (mot) => mot("adhesions"), icon: FilePlus2 },
       { id: "membres",   label: (mot) => mot("membres"),   icon: Users },
+      { id: "entites",   label: "Entités et groupes",      icon: Network, module: "module_entites" },
       { id: "beneficiaires_agr", label: "Bénéficiaires et appuis", icon: HandCoins, module: "module_agr" },
     ],
   },
@@ -139,6 +140,7 @@ function sousTitresPour(mot) {
     tombola:       "Tickets et tirages trimestriels",
     activite_eco:  "Achats, ventes et suivi du stock",
     projets:       "Projets, budgets et dépenses",
+    entites:       `Départements, groupes et cellules ${mot("organisation_de")}`,
     beneficiaires_agr: "Personnes suivies et appuis aux activités génératrices de revenus",
     partage_benefices: "Intérêt sur les parts sociales, par exercice",
     tontine:       "Cycles, ordre de passage et versements",
@@ -202,10 +204,9 @@ export default function AdminLayout({ page, onPage, onSignOut, onEspaceMembre, c
           .filter(
             (item) =>
               (!item.module || moduleActif(params, item.module)) &&
-              // Un écran de collecte disparaît quand l'organisation n'applique
-              // aucune cotisation périodique et n'a pas activé les collectes
-              // exceptionnelles.
-              (!item.exigeCotisation || collecteActive(params)) &&
+              // Un écran de collecte de cotisations disparaît quand
+              // l'organisation n'en applique pas.
+              (!item.exigeCotisation || Number(params.montant_cotisation ?? 0) > 0) &&
               peut(item.id)
           )
           .map((item) => ({ ...item, label: resoudre(item.label, mot) })),

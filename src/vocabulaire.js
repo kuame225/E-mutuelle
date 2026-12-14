@@ -63,6 +63,11 @@ export const TYPES_ORGANISATION = [
     description: "Gestion des membres, partenaires et initiatives communes.",
   },
   {
+    id: "eglise",
+    label: "Église / communauté religieuse",
+    description: "Fidèles, départements et groupes, contributions et appels de fonds.",
+  },
+  {
     id: "autre",
     label: "Autre organisation",
     description: "Personnalisez selon votre modèle de fonctionnement.",
@@ -306,6 +311,39 @@ const DIFFERENCES = {
     bureau_du: "de la Coordination",
     carte: "Carte de membre",
     changer_organisation: "Changer de réseau",
+  },
+
+  eglise: {
+    organisation: "église",
+    organisation_la: "l'église",
+    organisation_de: "de l'église",
+    organisation_notre: "notre église",
+    organisation_votre: "votre église",
+
+    membres: "Fidèles",
+    membre_un: "un fidèle",
+    membre_le: "le fidèle",
+    membre_singulier: "Fidèle",
+
+    adhesion: "Inscription",
+    adhesions: "Inscriptions",
+    adherer: "Rejoindre l'église",
+    demande_adhesion: "Demande d'inscription",
+
+    cotisation: "Contribution",
+    cotisations: "Contributions",
+    cotisation_la: "la contribution",
+    cotisation_ma: "Ma contribution",
+
+    aide: "Soutien",
+    aides: "Soutiens",
+    demande_aide: "Demande de soutien",
+    bareme: "Barème des soutiens",
+    aide_de: "du soutien",
+
+    carte: "Carte de fidèle",
+    changer_organisation: "Changer d'église",
+    espace_membre: "Mon espace fidèle",
   },
 
   autre: {

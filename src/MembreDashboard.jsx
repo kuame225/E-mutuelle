@@ -6,7 +6,7 @@ import {
   CheckCircle2, Clock, AlertTriangle, CalendarDays, Wallet,
   Megaphone, Ticket, X, ChevronRight, Users, UserPlus, Users2, RefreshCw, Banknote,
   GraduationCap, Briefcase, Handshake, FileBadge, History, Receipt, ChevronsUpDown, Check, Loader2, Coins, WifiOff, HelpCircle, Eye,
-} from "lucide-react";
+  Network } from "lucide-react";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 import { demanderAffichageRecu } from "./recuAMontrer";
 import CarteMembreModal from "./CarteMembreModal";
@@ -35,6 +35,8 @@ function raccourcisPourType(mot) {
   return [
     { id: "cotisations",   icon: CreditCard,  l1: "Mes",      l2: mot("cotisations").toLowerCase(), color: C.primary },
     { id: "recus_membre",  icon: Receipt,     l1: "Mes",      l2: "reçus",     color: C.primaryLight },
+    { id: "mes_groupes",   icon: Network,     l1: "Mes",      l2: "groupes",   color: C.primary,
+      module: "module_entites" },
     { id: "documents_membre", icon: FileBadge, l1: "Mes",      l2: "documents", color: C.success },
     { id: "calendrier_membre", icon: CalendarDays, l1: "Mon",   l2: "calendrier", color: C.primaryLight },
     { id: "historique_membre", icon: History, l1: "Mon",   l2: "historique", color: C.warning },

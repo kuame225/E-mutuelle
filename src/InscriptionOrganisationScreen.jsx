@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Building2, ArrowLeft, ArrowRight, Loader2, AlertCircle,
   CheckCircle2, Mail, Lock, MapPin, Briefcase, ShieldCheck, Sliders,
-  HeartHandshake, Users2, Handshake, Globe, PiggyBank, Network, Share2,
+  HeartHandshake, Users2, Handshake, Globe, PiggyBank, Network, Share2, Church,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { TYPES_ORGANISATION, motPourType } from "./vocabulaire";
@@ -58,6 +58,7 @@ const EXEMPLES_DENOMINATION = {
   professionnelle: "Ordre des Experts-Comptables",
   federation: "Fédération des Mutuelles de Santé",
   reseau: "Réseau des Coopératives Agricoles",
+  eglise: "Assemblée de Dieu de San Pedro",
   autre: "Nom de votre organisation",
 };
 
@@ -80,6 +81,7 @@ const LABELS_MODULES = {
   module_formations: "Formations",
   module_partenariats: "Partenariats",
   module_dons: "Dons publics",
+  module_entites: "Entités et groupes",
 };
 
 // Une icône par type, pour que le choix ne soit plus qu'un nom et une
@@ -93,6 +95,7 @@ const ICONES_TYPE = {
   professionnelle: Briefcase,
   federation: Network,
   reseau: Share2,
+  eglise: Church,
   autre: Building2,
 };
 

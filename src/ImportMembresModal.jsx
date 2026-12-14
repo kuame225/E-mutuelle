@@ -10,24 +10,112 @@ import { C, R, S, SHADOW } from "./theme";
 // nom,telephone,poste,service,mois_adhesion,paye_jusqua
 const COLONNES = ["nom", "telephone", "poste", "service", "mois_adhesion", "paye_jusqua"];
 
+// Les fichiers viennent presque toujours d'Excel en français : séparateur
+// « ; », parfois une marque BOM en tête, des en-têtes avec accents ou
+// espaces, et des mois réécrits par Excel (« déc-26 », « 01/12/2026 »).
+// Tout cela est accepté et ramené au format attendu.
+function normaliserEntete(c) {
+  return c
+    .replace(/^\uFEFF/, "")
+    .replace(/^"|"$/g, "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’]/g, "")
+    .replace(/[\s-]+/g, "_")
+    .replace(/^(mois_dadhesion|date_dadhesion|date_adhesion|adhesion)$/, "mois_adhesion")
+    .replace(/^(paye_jusqu_a|paye_jusquau|paye_jusqu)$/, "paye_jusqua")
+    .replace(/^(tel|telephone_|numero|contact)$/, "telephone");
+}
+
+// Découpe une ligne CSV en respectant les valeurs entre guillemets
+function decouper(ligne, sep) {
+  const sortie = [];
+  let courant = "", guillemets = false;
+  for (let i = 0; i < ligne.length; i++) {
+    const ch = ligne[i];
+    if (ch === '"') {
+      if (guillemets && ligne[i + 1] === '"') { courant += '"'; i++; }
+      else guillemets = !guillemets;
+    } else if (ch === sep && !guillemets) {
+      sortie.push(courant.trim()); courant = "";
+    } else {
+      courant += ch;
+    }
+  }
+  sortie.push(courant.trim());
+  return sortie;
+}
+
+const MOIS_FR = {
+  janv: 1, jan: 1, fevr: 2, fev: 2, mars: 3, mar: 3, avr: 4, mai: 5, juin: 6,
+  juil: 7, aout: 8, sept: 9, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+// Ramène un mois saisi de diverses façons au format AAAA-MM, ou "" si
+// la valeur est vide, ou null si elle est illisible.
+export function normaliserMois(valeur) {
+  const v = String(valeur || "").trim();
+  if (!v) return "";
+  const deux = (n) => String(n).padStart(2, "0");
+  const annee = (a) => {
+    const n = Number(a);
+    if (a.length === 4) return n;
+    const courant = new Date().getFullYear() % 100;
+    return n <= courant + 1 ? 2000 + n : 1900 + n;
+  };
+  let m;
+  if ((m = v.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/))) {          // 2024-01, 2024-01-15
+    if (+m[2] >= 1 && +m[2] <= 12) return `${m[1]}-${deux(m[2])}`;
+  }
+  if ((m = v.match(/^\d{1,2}[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/))) {          // 15/01/2024
+    if (+m[1] >= 1 && +m[1] <= 12) return `${annee(m[2])}-${deux(m[1])}`;
+  }
+  if ((m = v.match(/^(\d{1,2})[-/.](\d{4})$/))) {                             // 01/2024
+    if (+m[1] >= 1 && +m[1] <= 12) return `${m[2]}-${deux(m[1])}`;
+  }
+  const sansAccent = v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if ((m = sansAccent.match(/^([a-z]+)\.?[-\s/]?(\d{2}|\d{4})$/))) {           // déc-26, janv. 2018
+    const mois = MOIS_FR[m[1]] || MOIS_FR[m[1].slice(0, 4)] || MOIS_FR[m[1].slice(0, 3)];
+    if (mois) return `${annee(m[2])}-${deux(mois)}`;
+  }
+  if (/^\d{5}$/.test(v)) {                                                     // date « nombre » d'Excel
+    const d = new Date(Date.UTC(1899, 11, 30) + Number(v) * 86400000);
+    return `${d.getUTCFullYear()}-${deux(d.getUTCMonth() + 1)}`;
+  }
+  return null;
+}
+
 function analyserCsv(texte) {
-  const lignes = texte.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lignes = texte.replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lignes.length < 2) return { erreur: "Le fichier ne contient aucune ligne de données.", rangees: [] };
 
-  const entete = lignes[0].split(",").map((c) => c.trim().toLowerCase());
+  // Excel en français enregistre avec « ; » ; on prend le séparateur le
+  // plus présent dans la ligne d'en-tête.
+  const comptes = [";", ",", "\t"].map((sep) => [sep, lignes[0].split(sep).length]);
+  const separateur = comptes.sort((a, b) => b[1] - a[1])[0][0];
+
+  const entete = decouper(lignes[0], separateur).map(normaliserEntete);
   const indexNom = entete.indexOf("nom");
   const indexAdhesion = entete.indexOf("mois_adhesion");
   if (indexNom === -1 || indexAdhesion === -1) {
     return {
-      erreur: "Colonnes manquantes — au minimum \"nom\" et \"mois_adhesion\" sont obligatoires.",
+      erreur: "Colonnes manquantes — au minimum \"nom\" et \"mois_adhesion\" sont obligatoires. "
+        + `Colonnes trouvées : ${entete.filter(Boolean).join(", ") || "aucune"}.`,
       rangees: [],
     };
   }
 
   const rangees = lignes.slice(1).map((ligne, i) => {
-    const valeurs = ligne.split(",").map((c) => c.trim());
+    const valeurs = decouper(ligne, separateur);
     const rangee = {};
     entete.forEach((col, idx) => { rangee[col] = valeurs[idx] || ""; });
+    // Mois ramenés au format AAAA-MM ; une valeur illisible reste telle
+    // quelle pour que l'aperçu la montre et que l'import la refuse.
+    ["mois_adhesion", "paye_jusqua"].forEach((col) => {
+      const n = normaliserMois(rangee[col]);
+      if (n !== null) rangee[col] = n;
+    });
     rangee._ligne = i + 2; // pour un message d'erreur qui pointe vers la bonne ligne du fichier
     return rangee;
   });
@@ -40,6 +128,15 @@ function versDate(periodeAaaaMm) {
   const m = periodeAaaaMm.match(/^(\d{4})-(\d{2})$/);
   if (!m) return null;
   return `${m[1]}-${m[2]}-01`;
+}
+
+// Excel enregistre souvent en « ANSI » (Windows-1252) : lu comme UTF-8,
+// « Adèle » deviendrait « Ad�le ». On essaie UTF-8, et on se replie sur
+// Windows-1252 si des caractères illisibles apparaissent.
+function decoderFichier(tampon) {
+  const utf8 = new TextDecoder("utf-8").decode(tampon);
+  if (!utf8.includes("\uFFFD")) return utf8;
+  try { return new TextDecoder("windows-1252").decode(tampon); } catch { return utf8; }
 }
 
 export default function ImportMembresModal({ organisationId, onClose, onTermine }) {
@@ -56,13 +153,13 @@ export default function ImportMembresModal({ organisationId, onClose, onTermine 
     setErreurFichier("");
     const lecteur = new FileReader();
     lecteur.onload = () => {
-      const { erreur, rangees: r } = analyserCsv(String(lecteur.result));
+      const { erreur, rangees: r } = analyserCsv(decoderFichier(lecteur.result));
       if (erreur) { setErreurFichier(erreur); return; }
       setRangees(r);
       setEtape("apercu");
     };
     lecteur.onerror = () => setErreurFichier("Impossible de lire ce fichier.");
-    lecteur.readAsText(fichier, "utf-8");
+    lecteur.readAsArrayBuffer(fichier);
   }
 
   async function lancerImport() {

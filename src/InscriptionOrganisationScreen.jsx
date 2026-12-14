@@ -8,7 +8,7 @@ import { supabase } from "./supabaseClient";
 import { TYPES_ORGANISATION, motPourType } from "./vocabulaire";
 import { rafraichirIdentite } from "./useParametrage";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
-import { deviseParDefaut, discoursConnexion } from "./accueil";
+import { deviseParDefaut, discoursConnexion, useImageDisponible } from "./accueil";
 
 // Inscription avec Google : le navigateur part chez Google puis revient
 // sur une page neuve. Tout ce qui a été saisi est donc mis de côté ici,
@@ -187,6 +187,8 @@ function PageInscription({ children, type = null, onType = null }) {
   const vitrine = TYPES_VITRINE.find((t) => t.id === idApercu)
     || { id: idApercu, nom: "Votre organisation", couleur: C.primary };
   const discours = discoursConnexion(idApercu, "Votre organisation");
+  const captureUrl = `/vitrine/${TYPES_VITRINE.some((t) => t.id === idApercu) ? idApercu : "association"}.png`;
+  const captureOk = useImageDisponible(captureUrl);
 
   return (
     <div className="io-shell-duo">
@@ -247,11 +249,11 @@ function PageInscription({ children, type = null, onType = null }) {
                 </ul>
               </div>
               {/* Vraie capture de l'écran d'accueil de ce type (public/vitrine/) */}
-              <div className="io-apercu-tel">
-                <img key={idApercu} src={`/vitrine/${TYPES_VITRINE.some((t) => t.id === idApercu) ? idApercu : "association"}.png`}
-                     alt={`Écran d'accueil d'un espace ${vitrine.nom} sur Babamoo`}
-                     onError={(e) => { e.currentTarget.parentElement.style.display = "none"; }} />
-              </div>
+              {captureOk && (
+                <div className="io-apercu-tel">
+                  <img key={idApercu} src={captureUrl} alt={`Écran d'accueil d'un espace ${vitrine.nom} sur Babamoo`} />
+                </div>
+              )}
             </div>
 
             <p className="io-vitrine-note">

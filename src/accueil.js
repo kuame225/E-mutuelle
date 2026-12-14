@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 /* ============================================================
    Discours d'accueil selon le type d'organisation.
 
@@ -137,4 +138,22 @@ export function couvertureParDefaut(type) {
 }
 export function estCouvertureBabamoo(url) {
   return typeof url === "string" && url.startsWith("/couvertures/");
+}
+
+// Vérifie qu'une image existe AVANT de l'afficher. Une balise <img> qui
+// échoue déclenche une erreur que la surveillance du démarrage (index.html)
+// peut prendre pour un plantage ; une image chargée hors de la page, non.
+export function useImageDisponible(url) {
+  const [ok, setOk] = useState(null);   // null = en cours, true / false
+  useEffect(() => {
+    if (!url) { setOk(false); return; }
+    let actif = true;
+    setOk(null);
+    const im = new Image();
+    im.onload = () => actif && setOk(true);
+    im.onerror = () => actif && setOk(false);
+    im.src = url;
+    return () => { actif = false; };
+  }, [url]);
+  return ok;
 }

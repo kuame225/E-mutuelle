@@ -3,7 +3,7 @@ import { LogIn, UserPlus, KeyRound, Smartphone, Building2, CalendarDays } from "
 import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
-import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT } from "./accueil";
+import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT, useImageDisponible } from "./accueil";
 
 /* ------------------------------------------------------------------
    Écran d'accueil d'une organisation.
@@ -21,14 +21,17 @@ import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT } from "./accueil"
 export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRecuperation, onCreationMutuelle }) {
   const { params } = useParametrage();
   const { type, mot } = useVocabulaire();
-  const [photoKo, setPhotoKo] = useState(false);
+  // La photo n'est affichée qu'une fois chargée : absente ou cassée, on
+  // passe à la présentation à la couleur, sans erreur.
+  const photoOk = useImageDisponible(params.photo_couverture_url || null);
 
   const sigle = params.nom_mutuelle;
   const denomination = params.adresse;
   const logo = params.logo_url || LOGO_DEFAUT;
   const teinte = params.couleur_accueil || COULEUR_ACCUEIL_DEFAUT;
   const devise = deviseAffichee(params, type);
-  const avecPhoto = !!params.photo_couverture_url && !photoKo;
+  // Tant que la photo se charge, on garde sa place (fond neutre)
+  const avecPhoto = !!params.photo_couverture_url && photoOk !== false;
 
   // Repères de la présentation sans photo : seulement ceux qui existent
   const reperes = [
@@ -61,8 +64,7 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
           /* ---- A : photo de couverture ---- */
           <>
             <section className="wl-couv">
-              <img className="wl-couv-photo" src={params.photo_couverture_url} alt=""
-                   onError={() => setPhotoKo(true)} />
+              {photoOk && <img className="wl-couv-photo" src={params.photo_couverture_url} alt="" />}
               <div className="wl-couv-voile" />
               <div className="wl-couv-texte">
                 {denomination && <span className="wl-couv-org">{denomination}</span>}

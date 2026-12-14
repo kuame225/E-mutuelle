@@ -234,18 +234,30 @@ function PageInscription({ children, type = null, onType = null }) {
             </div>
 
             <div className="io-apercu" style={{ "--teinte": vitrine.couleur }}>
-              <span className="io-apercu-type">Espace {vitrine.nom.toLowerCase() === "avec" ? "AVEC" : vitrine.nom}</span>
-              <strong className="io-apercu-devise">« {deviseParDefaut(idApercu)} »</strong>
-              <ul>
-                {discours.atouts.map(([, texte]) => (
-                  <li key={texte}>
-                    <span className="io-apercu-coche"><CheckCircle2 size={14} /></span>
-                    {texte}
-                  </li>
-                ))}
-              </ul>
+              <div className="io-apercu-texte">
+                <span className="io-apercu-type">Espace {vitrine.nom}</span>
+                <strong className="io-apercu-devise">« {deviseParDefaut(idApercu)} »</strong>
+                <ul>
+                  {discours.atouts.map(([, texte]) => (
+                    <li key={texte}>
+                      <span className="io-apercu-coche"><CheckCircle2 size={14} /></span>
+                      {texte}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {/* Vraie capture de l'écran d'accueil de ce type (public/vitrine/) */}
+              <div className="io-apercu-tel">
+                <img key={idApercu} src={`/vitrine/${TYPES_VITRINE.some((t) => t.id === idApercu) ? idApercu : "association"}.png`}
+                     alt={`Écran d'accueil d'un espace ${vitrine.nom} sur Babamoo`}
+                     onError={(e) => { e.currentTarget.parentElement.style.display = "none"; }} />
+              </div>
             </div>
 
+            <p className="io-vitrine-note">
+              <CheckCircle2 size={14} /> Gratuit pour votre organisation. De petits frais de service s'ajoutent
+              seulement aux paiements Mobile Money des membres.
+            </p>
             <p className="io-vitrine-note">
               <ShieldCheck size={14} /> Chaque organisation a son espace, isolé et sécurisé.
             </p>
@@ -1015,15 +1027,22 @@ const CSS = `
 .io-vitrine-type:disabled{ cursor:default; }
 .io-apercu{
   margin-top:${S.sm}px; background:${C.bg}; border-radius:20px; padding:22px 24px;
-  display:flex; flex-direction:column; gap:12px; border-top:4px solid var(--teinte);
+  display:flex; gap:18px; align-items:center; border-top:4px solid var(--teinte);
   transition:border-color .2s ease;
 }
+.io-apercu-texte{ flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; }
+.io-apercu-tel{
+  width:132px; flex-shrink:0; border-radius:20px; overflow:hidden; background:#fff;
+  border:5px solid #111827; box-shadow:0 12px 26px rgba(15,23,42,.18); aspect-ratio:390 / 844;
+}
+.io-apercu-tel img{ width:100%; height:100%; object-fit:cover; display:block; animation:ioFondu .3s ease; }
+@keyframes ioFondu{ from{ opacity:.3; } to{ opacity:1; } }
 .io-apercu-type{ font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--teinte); }
 .io-apercu-devise{ font-size:20px; line-height:1.35; color:${C.text}; }
 .io-apercu ul{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
 .io-apercu li{ display:flex; align-items:center; gap:10px; font-size:14.5px; color:${C.textMuted}; }
 .io-apercu-coche{ color:var(--teinte); display:flex; flex-shrink:0; }
-.io-vitrine-note{ display:flex; align-items:center; gap:7px; font-size:12.5px; color:${C.textSubtle}; margin:0; }
+.io-vitrine-note{ display:flex; align-items:flex-start; gap:7px; line-height:1.45; font-size:12.5px; color:${C.textSubtle}; margin:0; }
 
 /* ---- Barre d'étapes ---- */
 .io-etapes{ display:flex; align-items:center; width:100%; }

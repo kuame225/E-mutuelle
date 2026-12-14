@@ -124,3 +124,17 @@ const NOMS_COURTS = {
 export function nomCourtType(type) {
   return NOMS_COURTS[type] || NOMS_COURTS.autre;
 }
+
+// Illustrations fournies par Babamoo, à utiliser comme photo de couverture
+// quand l'organisation n'a pas de photo à elle (fichiers dans public/couvertures/).
+const COUVERTURES = {
+  mutuelle: "mutuelle", association: "association", professionnelle: "association",
+  eglise: "eglise", cooperative: "cooperative", avec: "avec", ong: "ong",
+  federation: "association", reseau: "association", autre: "association",
+};
+export function couvertureParDefaut(type) {
+  return `/couvertures/${COUVERTURES[type] || "association"}.png`;
+}
+export function estCouvertureBabamoo(url) {
+  return typeof url === "string" && url.startsWith("/couvertures/");
+}

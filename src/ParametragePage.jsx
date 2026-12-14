@@ -10,7 +10,7 @@ import {
 } from "./useParametrage";
 import { consigner, EVENEMENTS } from "./journal";
 import SauvegardeDonnees from "./SauvegardeDonnees";
-import { deviseParDefaut, COULEURS_ACCUEIL, COULEUR_ACCUEIL_DEFAUT } from "./accueil";
+import { deviseParDefaut, COULEURS_ACCUEIL, COULEUR_ACCUEIL_DEFAUT, couvertureParDefaut, estCouvertureBabamoo } from "./accueil";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const BUCKET_LOGOS = "logos-organisations";
@@ -472,6 +472,14 @@ export default function ParametragePage() {
                     ? <><Loader2 size={15} className="pm-spin" /> Téléversement…</>
                     : <><Upload size={15} /> {params.photo_couverture_url ? "Changer la photo" : "Choisir une photo"}</>}
                 </button>
+                {!estCouvertureBabamoo(params.photo_couverture_url) && (
+                  <button className="pm-btn-fichier" onClick={() => maj("photo_couverture_url", couvertureParDefaut(paramsActifs.type_organisation || "mutuelle"))} disabled={couvEnCours}>
+                    <ImageIcon size={15} /> Utiliser l'illustration Babamoo
+                  </button>
+                )}
+                {estCouvertureBabamoo(params.photo_couverture_url) && (
+                  <span className="pm-aide"><strong>Illustration Babamoo</strong> adaptée à votre type d'organisation.</span>
+                )}
                 {params.photo_couverture_url && (
                   <button className="pm-lien-danger" onClick={() => maj("photo_couverture_url", null)} disabled={couvEnCours}>
                     <Trash2 size={13} /> Retirer

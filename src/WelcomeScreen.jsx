@@ -5,6 +5,7 @@ import {
 import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
+import { deviseAffichee } from "./accueil";
 
 // Les arguments dépendent du type d'organisation : une ONG ne met pas en
 // avant la « protection solidaire », une coopérative parle de parts
@@ -44,6 +45,16 @@ function atoutsPourType(type, mot) {
       commun,
       { Icon: Gift, titre: "Une épargne organisée",
         texte: "Chaque versement alimente la caisse et le fonds social." },
+    ];
+  }
+
+  if (type === "eglise") {
+    return [
+      { Icon: HandHeart, titre: "Pourquoi nous rejoindre ?",
+        texte: "Suivez vos groupes, leurs appels et vos contributions, où que vous soyez." },
+      commun,
+      { Icon: Gift, titre: "Une communauté organisée",
+        texte: "Chaque contribution soutient la vie de l'église et de ses groupes." },
     ];
   }
 
@@ -102,10 +113,7 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
           Bienvenue<br />
           <span>{sigle}</span>
         </h1>
-        <p className="wl-lead">
-          Ensemble pour votre bien-être,<br />
-          celui de votre famille et un avenir plus sûr.
-        </p>
+        <p className="wl-lead">{deviseAffichee(params, type)}</p>
 
         <div className="wl-visual">
           <div className="wl-orb wl-orb-1" />

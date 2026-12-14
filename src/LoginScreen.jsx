@@ -8,10 +8,11 @@ import { supabase } from "./supabaseClient";
 import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, S, R, SHADOW, PALETTE } from "./theme";
+import { discoursConnexion } from "./accueil";
 
 export default function LoginScreen({ onAdhesion, onBack }) {
   const { params } = useParametrage();
-  const { mot } = useVocabulaire();
+  const { mot, type } = useVocabulaire();
   const [identifiant, setIdentifiant] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -31,6 +32,9 @@ export default function LoginScreen({ onAdhesion, onBack }) {
   // (WelcomeScreen.jsx), donc le seul sur lequel je m'appuie ici.
   const organisationLa = mot("organisation_la");
   const organisationLaMaj = organisationLa.charAt(0).toUpperCase() + organisationLa.slice(1);
+  // Titre, sous-titre, atouts et illustration adaptés au type d'organisation
+  const discours = discoursConnexion(type, organisationLaMaj);
+  const ICONES = { bouclier: ShieldCheck, coeur: HandHeart, groupe: Users };
 
   // "Mot de passe oublié" n'a de sens que pour une identification par
   // e-mail — resetPasswordForEmail n'a aucun équivalent téléphone ici.
@@ -109,20 +113,13 @@ export default function LoginScreen({ onAdhesion, onBack }) {
 
           <div className="brand-hero">
             <h1 className="brand-title">
-              Plus simple,<br />plus proche,<br />plus solidaire.
+              {discours.titre.map((l, i) => <React.Fragment key={i}>{i > 0 && <br />}{l}</React.Fragment>)}
             </h1>
-            <p className="brand-subtitle">
-              {organisationLaMaj} vous accompagne, vous et votre famille,
-              vers un avenir plus sûr.
-            </p>
+            <p className="brand-subtitle">{discours.sousTitre}</p>
           </div>
 
           <ul className="brand-features">
-            {[
-              { Icon: ShieldCheck, text: "Cotisations suivies en toute transparence" },
-              { Icon: HandHeart, text: "Aides sociales accessibles en quelques clics" },
-              { Icon: Users, text: "Une entraide organisée entre membres" },
-            ].map(({ Icon, text }) => (
+            {discours.atouts.map(([icone, text]) => ({ Icon: ICONES[icone] || ShieldCheck, text })).map(({ Icon, text }) => (
               <li key={text}>
                 <span className="feature-icon"><Icon size={18} /></span>
                 {text}
@@ -130,7 +127,7 @@ export default function LoginScreen({ onAdhesion, onBack }) {
             ))}
           </ul>
 
-          <IllustrationTableauBord />
+          <IllustrationTableauBord discours={discours} />
         </div>
       </aside>
 
@@ -232,7 +229,7 @@ export default function LoginScreen({ onAdhesion, onBack }) {
 // s'enchaînent en boucle, uniquement pour donner vie au panneau de
 // marque sur grand écran. Chiffres et graphique fictifs, jamais de
 // vraie donnée : purement visuel, jamais connecté à la base.
-function IllustrationTableauBord() {
+function IllustrationTableauBord({ discours }) {
   return (
     <div className="illus-scene" aria-hidden="true">
       <div className="illus-laptop">
@@ -252,7 +249,7 @@ function IllustrationTableauBord() {
               </div>
               <div className="illus-stat">
                 <span className="illus-stat-val">15</span>
-                <span className="illus-stat-label">Prestations</span>
+                <span className="illus-stat-label">{discours.statistique}</span>
               </div>
             </div>
             <div className="illus-corps">
@@ -313,8 +310,8 @@ function IllustrationTableauBord() {
           <div className="illus-phone-notif">
             <div className="illus-phone-notif-icone">✓</div>
             <div>
-              <div className="illus-phone-notif-titre">Demande validée</div>
-              <div className="illus-phone-notif-texte">Votre aide sociale a été acceptée</div>
+              <div className="illus-phone-notif-titre">{discours.notification[0]}</div>
+              <div className="illus-phone-notif-texte">{discours.notification[1]}</div>
             </div>
           </div>
           <div className="illus-phone-carte">

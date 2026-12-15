@@ -10,7 +10,7 @@ import {
 } from "./useParametrage";
 import { consigner, EVENEMENTS } from "./journal";
 import SauvegardeDonnees from "./SauvegardeDonnees";
-import { deviseParDefaut, COULEURS_ACCUEIL, COULEUR_ACCUEIL_DEFAUT, couvertureParDefaut, estCouvertureBabamoo } from "./accueil";
+import { deviseParDefaut, COULEURS_ACCUEIL, COULEUR_ACCUEIL_DEFAUT, couvertureParDefaut, estCouvertureBabamoo, useImageDisponible } from "./accueil";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
 
 const BUCKET_LOGOS = "logos-organisations";
@@ -252,6 +252,12 @@ export default function ParametragePage() {
   const apercuMatricule =
     `${(params.prefixe_matricule || "MUT").toUpperCase()}-${new Date().getFullYear()}-A1B2`;
 
+  // Images vérifiées avant affichage : une image absente ne doit jamais
+  // déclencher d'erreur (voir useImageDisponible).
+  const couvertureOk = useImageDisponible(params.photo_couverture_url || null);
+  const illustrationType = couvertureParDefaut(paramsActifs.type_organisation || "mutuelle");
+  const illustrationDispo = useImageDisponible(illustrationType);
+
   const tombolaActive = moduleActif(params, "module_tombola");
   const sanctionsActives = moduleActif(params, "module_sanctions");
 
@@ -462,9 +468,11 @@ export default function ParametragePage() {
             <label className="pm-label">Photo de couverture</label>
             <div className="pm-couv-zone">
               <div className="pm-couv-apercu" style={{ background: params.couleur_accueil || COULEUR_ACCUEIL_DEFAUT }}>
-                {params.photo_couverture_url
+                {params.photo_couverture_url && couvertureOk
                   ? <img src={params.photo_couverture_url} alt="Photo de couverture" />
-                  : <span>Sans photo : le haut de l'écran prend votre couleur</span>}
+                  : params.photo_couverture_url && couvertureOk === false
+                    ? <span>Image introuvable : l'écran d'accueil utilisera votre couleur</span>
+                    : <span>Sans photo : le haut de l'écran prend votre couleur</span>}
               </div>
               <div className="pm-logo-actions">
                 <button className="pm-btn-fichier" onClick={() => couvRef.current?.click()} disabled={couvEnCours}>
@@ -472,8 +480,8 @@ export default function ParametragePage() {
                     ? <><Loader2 size={15} className="pm-spin" /> Téléversement…</>
                     : <><Upload size={15} /> {params.photo_couverture_url ? "Changer la photo" : "Choisir une photo"}</>}
                 </button>
-                {!estCouvertureBabamoo(params.photo_couverture_url) && (
-                  <button className="pm-btn-fichier" onClick={() => maj("photo_couverture_url", couvertureParDefaut(paramsActifs.type_organisation || "mutuelle"))} disabled={couvEnCours}>
+                {!estCouvertureBabamoo(params.photo_couverture_url) && illustrationDispo && (
+                  <button className="pm-btn-fichier" onClick={() => maj("photo_couverture_url", illustrationType)} disabled={couvEnCours}>
                     <ImageIcon size={15} /> Utiliser l'illustration Babamoo
                   </button>
                 )}

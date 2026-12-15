@@ -366,7 +366,7 @@ async function interroger() {
     // la jointure le ramène ici pour que le vocabulaire soit correct aussi
     // pour une personne connectée (la fonction publique ci-dessous ne sert
     // qu'aux visiteurs non connectés).
-    supabase.from("parametrage").select("*, organisations(type_organisation)"),
+    supabase.from("parametrage").select("*, organisations(type_organisation, slug)"),
     supabase.rpc("organisation_publique_par_slug", { p_slug: slugDepuisAdresse() }),
   ]);
 
@@ -402,6 +402,13 @@ async function interroger() {
 
     source = lignes.find((l) => l.organisation_id === choisie) || lignes[0];
     ecrireOrganisationActive(source.organisation_id);
+  }
+
+  // Personne connectée : l'organisation affichée devient celle dont l'écran
+  // d'accueil apparaîtra après la déconnexion (et à la prochaine ouverture
+  // de l'application), plutôt que celle du dernier lien ouvert.
+  if (source?.organisations?.slug) {
+    try { localStorage.setItem(CLE_SLUG_MEMORISE, source.organisations.slug); } catch { /* rien */ }
   }
 
   if (!source) {

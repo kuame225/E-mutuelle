@@ -315,12 +315,38 @@ function diffuser(valeurs) {
   abonnes.forEach((notifier) => notifier(valeurs));
 }
 
-// L'adresse identifie la mutuelle pour un visiteur non connecté, sous la
+// L'adresse identifie l'organisation pour un visiteur non connecté, sous la
 // forme ?org=maephda. Sans ce paramètre, la fonction serveur se rabat sur
 // l'organisation unique tant qu'il n'en existe qu'une — voir le SQL.
-function slugDepuisAdresse() {
+//
+// Le slug est MÉMORISÉ sur l'appareil : un membre qui a ouvert le lien de
+// son organisation puis installé l'application (qui s'ouvre ensuite sur
+// l'adresse nue, sans ?org=) retrouve toujours l'écran d'accueil de SON
+// organisation, et non la page de présentation de Babamoo.
+// Un lien ?org=autre remplace le souvenir ; ?vitrine l'efface.
+const CLE_SLUG_MEMORISE = "babamoo_org_slug";
+
+function slugDansAdresse() {
   try {
     return new URLSearchParams(window.location.search).get("org");
+  } catch {
+    return null;
+  }
+}
+
+function slugDepuisAdresse() {
+  try {
+    const parametres = new URLSearchParams(window.location.search);
+    if (parametres.has("vitrine")) {
+      localStorage.removeItem(CLE_SLUG_MEMORISE);
+      return null;
+    }
+    const slug = parametres.get("org");
+    if (slug) {
+      localStorage.setItem(CLE_SLUG_MEMORISE, slug);
+      return slug;
+    }
+    return localStorage.getItem(CLE_SLUG_MEMORISE);
   } catch {
     return null;
   }
@@ -359,7 +385,9 @@ async function interroger() {
     // la première organisation.
     let choisie = lireOrganisationActive();
 
-    const slug = slugDepuisAdresse();
+    // Ici, seul un lien réellement ouvert compte : le slug mémorisé pour
+    // l'écran d'accueil ne doit pas écraser le choix fait dans le sélecteur.
+    const slug = slugDansAdresse();
     if (slug) {
       const { data: orgParSlug } = await supabase
         .from("organisations")

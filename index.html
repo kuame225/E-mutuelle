@@ -127,19 +127,31 @@
           contenu.appendChild(bloc);
         }
 
+        // Le diagnostic ne sert qu'au démarrage : dès que React a remplacé
+        // l'écran de démarrage, ce sont FiletErreurs et la surveillance
+        // (surveillance.jsx) qui prennent le relais, sans bloquer l'écran.
+        function demarree() {
+          return !document.getElementById('demarrage');
+        }
+
         window.addEventListener('error', function (e) {
+          if (demarree()) return;
           if (e.message) {
             afficher(
               e.message,
               (e.filename || '') + ' ligne ' + (e.lineno || '?') +
               (e.error && e.error.stack ? '\n\n' + e.error.stack : '')
             );
-          } else if (e.target && e.target.src) {
-            afficher('Fichier introuvable', e.target.src);
+          } else if (e.target && (e.target.tagName === 'SCRIPT' ||
+                       (e.target.tagName === 'LINK' && e.target.rel === 'stylesheet'))) {
+            // Seuls un script ou une feuille de style manquants empêchent le
+            // démarrage ; une image absente (logo, photo) ne bloque jamais.
+            afficher('Fichier introuvable', e.target.src || e.target.href || '');
           }
         }, true);
 
         window.addEventListener('unhandledrejection', function (e) {
+          if (demarree()) return;
           var r = e.reason;
           afficher(
             'Promesse rejetée',

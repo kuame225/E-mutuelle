@@ -1035,7 +1035,7 @@ const CSS = `
 .io-apercu-texte{ flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; }
 .io-apercu-tel{
   width:132px; flex-shrink:0; border-radius:20px; overflow:hidden; background:#fff;
-  border:5px solid #111827; box-shadow:0 12px 26px rgba(15,23,42,.18); aspect-ratio:390 / 844;
+  border:5px solid #111827; box-shadow:0 12px 26px rgba(15,23,42,.18); aspect-ratio:390 / 720;
 }
 .io-apercu-tel img{ width:100%; height:100%; object-fit:cover; display:block; animation:ioFondu .3s ease; }
 @keyframes ioFondu{ from{ opacity:.3; } to{ opacity:1; } }

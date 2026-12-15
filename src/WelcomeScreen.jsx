@@ -114,10 +114,10 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
           </button>
           <div className="wl-liens">
             <button className="wl-lien" onClick={onActivation}>
-              <KeyRound size={16} /> J'ai un code d'activation
+              <KeyRound size={15} /> Code d'activation
             </button>
             <button className="wl-lien" onClick={onRecuperation}>
-              <Smartphone size={16} /> J'ai changé de téléphone
+              <Smartphone size={15} /> Nouveau téléphone
             </button>
           </div>
 
@@ -148,7 +148,7 @@ const CSS = `
   -webkit-font-smoothing:antialiased;
 }
 .wl-shell{
-  max-width:480px; margin:0 auto; min-height:100vh; background:${C.surface};
+  max-width:480px; margin:0 auto; min-height:100vh; min-height:100dvh; background:${C.surface};
   display:flex; flex-direction:column; position:relative;
 }
 @media (min-width:600px){
@@ -162,25 +162,25 @@ const CSS = `
 .wl-couv{ position:relative; aspect-ratio:16 / 10; max-height:400px; width:100%; background:${PALETTE.grey200}; flex-shrink:0; }
 .wl-couv-photo{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .wl-logo-flottant{
-  width:60px; height:60px; margin:-30px 0 0 ${S.xl}px; position:relative;
+  width:52px; height:52px; margin:-26px 0 0 ${S.xl}px; position:relative;
   background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(16,24,40,.16);
   display:flex; align-items:center; justify-content:center; padding:7px; box-sizing:border-box;
 }
 .wl-logo-flottant img, .wl-logo-carre img{ max-width:100%; max-height:100%; object-fit:contain; }
-.wl-intro{ padding:${S.md}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.md}px; }
+.wl-intro{ padding:${S.sm}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.sm}px; }
 .wl-intro-titre{ display:flex; flex-direction:column; gap:4px; }
-.wl-intro-org{ font-size:12.5px; font-weight:600; color:${C.textSubtle}; line-height:1.4; }
+.wl-intro-org{ font-size:12px; font-weight:600; color:${C.textSubtle}; line-height:1.4; }
 .wl-intro-titre h1{
-  margin:0; font-size:28px; font-weight:800; letter-spacing:-.02em; line-height:1.15;
+  margin:0; font-size:26px; font-weight:800; letter-spacing:-.02em; line-height:1.15;
   color:${C.text}; overflow-wrap:anywhere;
 }
 .wl-intro-titre h1 span{ color:var(--teinte); }
-.wl-devise{ margin:0; font-size:16px; line-height:1.55; color:${C.textMuted}; }
+.wl-devise{ margin:0; font-size:15px; line-height:1.45; color:${C.textMuted}; }
 
 /* ---- C : couleur ---- */
 .wl-bloc{
-  background:var(--teinte); color:#fff; padding:28px ${S.xl}px 26px;
-  display:flex; flex-direction:column; gap:20px; min-height:clamp(380px, 54vh, 470px); box-sizing:border-box;
+  background:var(--teinte); color:#fff; padding:22px ${S.xl}px 20px;
+  display:flex; flex-direction:column; gap:14px; box-sizing:border-box;
 }
 .wl-bloc-haut{ display:flex; align-items:center; justify-content:space-between; gap:${S.md}px; }
 .wl-logo-carre{
@@ -188,16 +188,16 @@ const CSS = `
   display:flex; align-items:center; justify-content:center; flex-shrink:0;
 }
 .wl-type{ font-size:12px; font-weight:600; background:rgba(255,255,255,.16); padding:6px 12px; border-radius:999px; }
-.wl-bloc-titre{ margin-top:auto; display:flex; flex-direction:column; gap:8px; }
+.wl-bloc-titre{ margin-top:6px; display:flex; flex-direction:column; gap:6px; }
 .wl-bloc-titre > span:first-child{ font-size:14px; font-weight:600; opacity:.85; }
 .wl-bloc-titre h1{
-  margin:0; font-size:60px; font-weight:900; letter-spacing:-.04em; line-height:.98;
+  margin:0; font-size:52px; font-weight:900; letter-spacing:-.04em; line-height:.98;
   overflow-wrap:anywhere;
 }
-.wl-bloc-titre h1.is-long{ font-size:42px; }
+.wl-bloc-titre h1.is-long{ font-size:38px; }
 .wl-bloc-org{ font-size:14px; opacity:.85; line-height:1.4; }
-.wl-bloc-devise{ margin:0; font-size:19px; line-height:1.38; font-weight:600; max-width:24ch; }
-.wl-reperes{ display:flex; gap:24px; flex-wrap:wrap; border-top:1px solid rgba(255,255,255,.25); padding-top:16px; }
+.wl-bloc-devise{ margin:0; font-size:17px; line-height:1.38; font-weight:600; max-width:26ch; }
+.wl-reperes{ display:flex; gap:24px; flex-wrap:wrap; border-top:1px solid rgba(255,255,255,.25); padding-top:12px; }
 .wl-reperes div{ display:flex; flex-direction:column; }
 .wl-reperes strong{ font-size:20px; font-weight:700; }
 .wl-reperes strong.is-texte{ font-size:15px; }
@@ -217,12 +217,14 @@ const CSS = `
 .wl-evt em{ display:block; font-style:normal; font-size:12.5px; color:${C.textSubtle}; margin-top:1px; }
 
 /* ---- Actions ---- */
+/* Tout l'écran tient sans défiler sur un téléphone courant : actions
+   resserrées, posées en bas de l'écran. */
 .wl-actions{
-  padding:${S.xl}px; display:flex; flex-direction:column; gap:10px; margin-top:auto;
+  padding:${S.lg}px ${S.xl}px; display:flex; flex-direction:column; gap:8px; margin-top:auto;
 }
 .wl-btn{
   display:flex; align-items:center; justify-content:center; gap:10px;
-  width:100%; min-height:52px; border-radius:14px; cursor:pointer;
+  width:100%; min-height:48px; border-radius:14px; cursor:pointer;
   font-family:inherit; font-size:16px; font-weight:600;
   transition:transform .12s ease, filter .18s ease, background .18s ease;
 }
@@ -231,15 +233,15 @@ const CSS = `
 .wl-btn-primaire:hover{ filter:brightness(.92); }
 .wl-btn-contour{ background:${C.surface}; color:var(--teinte); border:1.5px solid ${C.border}; }
 .wl-btn-contour:hover{ border-color:var(--teinte); }
-.wl-liens{ display:flex; justify-content:center; gap:${S.lg}px; flex-wrap:wrap; }
+.wl-liens{ display:flex; justify-content:center; column-gap:12px; row-gap:0; flex-wrap:wrap; }
 .wl-lien{
   display:flex; align-items:center; gap:6px; background:none; border:none; cursor:pointer;
-  font-family:inherit; font-size:13.5px; font-weight:600; color:${C.textMuted}; padding:11px 2px;
+  font-family:inherit; font-size:12.5px; font-weight:600; color:${C.textMuted}; padding:8px 0; white-space:nowrap; gap:5px;
 }
 .wl-lien:hover{ color:var(--teinte); }
 .wl-creation{
   display:flex; align-items:center; justify-content:center; gap:8px;
-  width:100%; margin-top:${S.sm}px; padding:13px 0;
+  width:100%; margin-top:2px; padding:10px 0;
   background:${C.bg}; border:1.5px dashed ${C.border}; border-radius:${R.lg}px; cursor:pointer;
   font-family:inherit; font-size:13.5px; font-weight:600; color:${C.textMuted};
 }

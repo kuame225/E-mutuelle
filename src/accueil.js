@@ -157,3 +157,28 @@ export function useImageDisponible(url) {
   }, [url]);
   return ok;
 }
+
+// Une phrase d'atout pour l'écran d'accueil, quand aucun événement n'est
+// affiché : elle occupe l'espace libre des grands écrans.
+const ATOUTS_ACCUEIL = {
+  mutuelle:    ["Cotisez depuis votre téléphone", "Paiement Mobile Money, reçu disponible aussitôt dans votre espace."],
+  association: ["Suivez la vie de l'association", "Vos cotisations, vos reçus et l'agenda, au même endroit."],
+  professionnelle: ["Suivez la vie de votre organisation", "Vos cotisations, vos reçus et l'agenda, au même endroit."],
+  eglise:      ["Vos groupes, vos contributions", "Les appels en cours et vos reçus, où que vous soyez."],
+  cooperative: ["Vos parts et vos activités", "Suivez vos parts sociales et les résultats de la coopérative."],
+  avec:        ["Votre épargne, en toute confiance", "Chaque versement enregistré, chaque prêt suivi."],
+  ong:         ["Suivez nos actions", "Projets, contributions et nouvelles, au même endroit."],
+};
+export function atoutAccueil(type) {
+  return ATOUTS_ACCUEIL[type] || ATOUTS_ACCUEIL.association;
+}
+
+// Vrai quand Babamoo est ouvert comme application installée (icône sur
+// l'écran d'accueil du téléphone), et non dans le navigateur.
+export function estApplicationInstallee() {
+  try {
+    return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  } catch {
+    return false;
+  }
+}

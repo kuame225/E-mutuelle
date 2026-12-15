@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { LogIn, UserPlus, KeyRound, Smartphone, Building2, CalendarDays } from "lucide-react";
+import { LogIn, UserPlus, KeyRound, Smartphone, Building2, CalendarDays, Sparkles } from "lucide-react";
 import { useParametrage, LOGO_DEFAUT } from "./useParametrage";
 import { useVocabulaire } from "./useVocabulaire";
 import { C, R, S, SHADOW, PALETTE } from "./theme";
-import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT, useImageDisponible } from "./accueil";
+import { deviseAffichee, nomCourtType, COULEUR_ACCUEIL_DEFAUT, useImageDisponible, atoutAccueil, estApplicationInstallee } from "./accueil";
 
 /* ------------------------------------------------------------------
    Écran d'accueil d'une organisation.
@@ -51,6 +51,23 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
     </div>
   );
 
+  // Sans événement à annoncer, un atout du type d'organisation occupe
+  // l'espace libre (masqué sur les petits écrans, voir le CSS).
+  const [atoutTitre, atoutTexte] = atoutAccueil(type);
+  const atout = !params.prochain_evenement && (
+    <div className="wl-evt wl-atout-carte" style={{ "--teinte": teinte }}>
+      <span className="wl-evt-icone"><Sparkles size={18} /></span>
+      <span>
+        <strong>{atoutTitre}</strong>
+        <em>{atoutTexte}</em>
+      </span>
+    </div>
+  );
+
+  // Dans l'application installée, c'est un membre qui l'ouvre : le lien de
+  // création d'un espace pour une autre organisation n'y a pas sa place.
+  const installee = estApplicationInstallee();
+
   const logoImg = (
     <img src={logo} alt={`Logo ${sigle}`} onError={(e) => { e.currentTarget.src = LOGO_DEFAUT; }} />
   );
@@ -76,6 +93,7 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
               </div>
               <p className="wl-devise">{devise}</p>
               {evenement}
+              {atout}
             </section>
           </>
         ) : (
@@ -121,9 +139,9 @@ export default function WelcomeScreen({ onLogin, onAdhesion, onActivation, onRec
             </button>
           </div>
 
-          {!avecPhoto && evenement}
+          {!avecPhoto && (evenement || atout)}
 
-          {onCreationMutuelle && (
+          {onCreationMutuelle && !installee && (
             <button className="wl-creation" onClick={onCreationMutuelle}>
               <Building2 size={16} /> Représenter une autre organisation
             </button>
@@ -162,9 +180,9 @@ const CSS = `
 .wl-couv{ position:relative; aspect-ratio:16 / 10; max-height:400px; width:100%; background:${PALETTE.grey200}; flex-shrink:0; }
 .wl-couv-photo{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .wl-logo-flottant{
-  width:52px; height:52px; margin:-26px 0 0 ${S.xl}px; position:relative;
+  width:56px; height:56px; margin:-28px 0 0 ${S.xl}px; position:relative;
   background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(16,24,40,.16);
-  display:flex; align-items:center; justify-content:center; padding:7px; box-sizing:border-box;
+  display:flex; align-items:center; justify-content:center; padding:3px; box-sizing:border-box;
 }
 .wl-logo-flottant img, .wl-logo-carre img{ max-width:100%; max-height:100%; object-fit:contain; }
 .wl-intro{ padding:${S.sm}px ${S.xl}px 0; display:flex; flex-direction:column; gap:${S.sm}px; }
@@ -184,7 +202,7 @@ const CSS = `
 }
 .wl-bloc-haut{ display:flex; align-items:center; justify-content:space-between; gap:${S.md}px; }
 .wl-logo-carre{
-  width:52px; height:52px; border-radius:14px; background:#fff; padding:6px; box-sizing:border-box;
+  width:52px; height:52px; border-radius:14px; background:#fff; padding:3px; box-sizing:border-box;
   display:flex; align-items:center; justify-content:center; flex-shrink:0;
 }
 .wl-type{ font-size:12px; font-weight:600; background:rgba(255,255,255,.16); padding:6px 12px; border-radius:999px; }
@@ -214,6 +232,8 @@ const CSS = `
   display:flex; align-items:center; justify-content:center;
 }
 .wl-evt strong{ display:block; font-size:14px; }
+.wl-atout-carte{ margin-top:${S.sm}px; }
+@media (max-height:700px){ .wl-atout-carte{ display:none; } }
 .wl-evt em{ display:block; font-style:normal; font-size:12.5px; color:${C.textSubtle}; margin-top:1px; }
 
 /* ---- Actions ---- */

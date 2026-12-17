@@ -237,10 +237,11 @@ const CSS = `
 .wl-evt em{ display:block; font-style:normal; font-size:12.5px; color:${C.textSubtle}; margin-top:1px; }
 
 /* ---- Actions ---- */
-/* Tout l'écran tient sans défiler sur un téléphone courant : actions
-   resserrées, posées en bas de l'écran. */
+/* Tout l'écran tient sans défiler sur un téléphone courant. Les actions
+   suivent directement la carte : sur un grand écran, aucun vide entre
+   la carte et « Se connecter », l'espace libre reste sous les liens. */
 .wl-actions{
-  padding:${S.lg}px ${S.xl}px; display:flex; flex-direction:column; gap:8px; margin-top:auto;
+  padding:${S.xl}px ${S.xl}px ${S.lg}px; display:flex; flex-direction:column; gap:8px;
 }
 .wl-btn{
   display:flex; align-items:center; justify-content:center; gap:10px;

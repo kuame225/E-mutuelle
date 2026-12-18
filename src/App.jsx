@@ -3,6 +3,7 @@ import {
   LogOut, UserCircle2, ArrowLeft, PowerOff, ShieldOff, ShieldCheck, CheckCircle2,
   Users2, GraduationCap, Award, FileBarChart2, WifiOff, AlertTriangle,
   Smartphone, Wallet, Copy, Check, ExternalLink, Phone, ImagePlus, X as IconeFermer,
+  ChevronRight, CalendarClock, HeartHandshake,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { supabase } from "./supabaseClient";
@@ -1437,9 +1438,9 @@ function MembreCotisations({ membre }) {
   useEffect(() => {
     chargerBaremeCommission(membre.organisation_id).then(setBareme);
   }, [membre.organisation_id]);
-  const libelleWave = (montants) => {
+  const libelleWave = (montants, sansFrais = false) => {
     const liste = Array.isArray(montants) ? montants : [montants];
-    const frais = commissionMembre(liste, bareme, "wave");
+    const frais = sansFrais ? 0 : commissionMembre(liste, bareme, "wave");
     if (!frais) return "Payer avec Wave";
     const total = liste.reduce((s, m) => s + Number(m || 0), 0) + frais;
     return `Payer ${montant(total)} F avec Wave`;
@@ -1449,6 +1450,7 @@ function MembreCotisations({ membre }) {
   const [depuisCache, setDepuisCache] = useState(false);
   const [horodatageCache, setHorodatageCache] = useState(null);
   const [regularite, setRegularite] = useState({ actuelle: 0, record: 0 });
+  const [choixPaiementOuvert, setChoixPaiementOuvert] = useState(false);
 
   async function charger() {
     const idCache = `cotisations_${membre.id}`;
@@ -1612,6 +1614,54 @@ function MembreCotisations({ membre }) {
   const totalPayeAnnee = cotisationsAnnee.reduce((s, c) => s + (c.montant_paye || 0), 0);
   const pourcentageAnnee = totalDuAnnee > 0 ? Math.round((totalPayeAnnee / totalDuAnnee) * 100) : 0;
 
+  // Ce que le membre peut payer, en un seul endroit : ses cotisations dues,
+  // le paiement d'avance, et chaque cotisation exceptionnelle ouverte.
+  // Chaque choix ouvre la fenêtre « J'ai payé » déjà remplie : le lien Wave
+  // part avec le montant fixé et le paiement en cours est suivi.
+  const avanceProposee = cotisationsImpayees.length === 0
+    && Number(params.montant_cotisation || 0) > 0
+    && !declarations.some((d) => d.jusqua_periode)
+    && moisJusquaDecembre().some((p) => !periodiques.some((c) => c.periode === p));
+  const resteDe = (c) => (c.montant_du || 0) - (c.montant_paye || 0);
+  const optionsPaiement = [];
+  if (cotisationsImpayees.length > 0) {
+    const plusAncienne = cotisationsImpayees[cotisationsImpayees.length - 1];
+    optionsPaiement.push({
+      cle: "dues", icone: Wallet,
+      titre: cotisationsImpayees.length > 1
+        ? `Mes ${cotisationsImpayees.length} mois à régler`
+        : `Cotisation de ${formatPeriode(plusAncienne.periode)}`,
+      detail: cotisationsImpayees.length > 1
+        ? `Depuis ${formatPeriode(plusAncienne.periode)}`
+        : "Cotisation normale",
+      montant: cotisationsImpayees.reduce((s, c) => s + resteDe(c), 0),
+      ouvrir: () => setDeclarationOuverte(cotisationsImpayees.length > 1 ? cotisationsImpayees : plusAncienne),
+    });
+  }
+  if (avanceProposee) {
+    optionsPaiement.push({
+      cle: "avance", icone: CalendarClock,
+      titre: "Payer d'avance",
+      detail: "Les mois suivants, jusqu'à décembre",
+      montant: null,
+      ouvrir: () => setDeclarationOuverte([]),
+    });
+  }
+  for (const c of exceptionnellesImpayees) {
+    optionsPaiement.push({
+      cle: c.id, icone: HeartHandshake,
+      titre: c.motif || "Cotisation exceptionnelle",
+      detail: "Cotisation exceptionnelle · sans frais",
+      montant: resteDe(c),
+      ouvrir: () => setDeclarationOuverte(c),
+    });
+  }
+  const moyenLien = moyens.some((m) => estLienWave(m.lien));
+  function lancerPaiement() {
+    if (optionsPaiement.length === 1) optionsPaiement[0].ouvrir();
+    else setChoixPaiementOuvert(true);
+  }
+
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
@@ -1633,59 +1683,44 @@ function MembreCotisations({ membre }) {
         )}
       </div>
 
-      {/* ---- Statut de cotisation + régularité + progression annuelle ---- */}
+      {/* ---- Statut de cotisation + régularité + progression annuelle (compact) ---- */}
       {periodiques.length > 0 && (
         <div style={{
           position: "relative", overflow: "hidden",
           background: `linear-gradient(135deg, ${PALETTE.blue800}, ${PALETTE.blue600})`,
-          color: "#fff", borderRadius: R.xl, padding: 20, marginBottom: 16,
+          color: "#fff", borderRadius: R.xl, padding: "14px 16px", marginBottom: 14,
           boxShadow: SHADOW.md,
         }}>
-          <div style={{
-            position: "absolute", width: 180, height: 180, borderRadius: "50%",
-            background: "rgba(255,255,255,.07)", right: -60, top: -70,
-          }} />
-
-          <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-            {membre.statut_cotisation === "a_jour"
-              ? <CheckCircle2 size={18} color="#A7F3C0" />
-              : <AlertTriangle size={18} color="#FDE68A" />}
-            <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: ".02em", textTransform: "uppercase" }}>
-              {membre.statut_cotisation === "a_jour" ? "À jour" : "En retard"}
-            </span>
-          </div>
-
-                    <div style={{ position: "relative", display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, marginTop: 14, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-              <div>
-                <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1 }}>
-                  {regularite.actuelle} <span style={{ fontSize: 13, fontWeight: 600, opacity: .8 }}>mois</span>
-                </div>
-                <div style={{ fontSize: 12, opacity: .78, marginTop: 4 }}>Ma régularité</div>
+          <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 12 }}>
+            <AvatarStatutMembre sexe={membre.sexe} aJour={membre.statut_cotisation === "a_jour"} hauteur={58} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                {membre.statut_cotisation === "a_jour"
+                  ? <CheckCircle2 size={16} color="#A7F3C0" />
+                  : <AlertTriangle size={16} color="#FDE68A" />}
+                <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: ".02em", textTransform: "uppercase" }}>
+                  {membre.statut_cotisation === "a_jour" ? "À jour" : "En retard"}
+                </span>
               </div>
-              <div>
-                <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1 }}>
-                  {regularite.record} <span style={{ fontSize: 13, fontWeight: 600, opacity: .8 }}>mois</span>
-                </div>
-                <div style={{ fontSize: 12, opacity: .78, marginTop: 4 }}>Record personnel</div>
+              <div style={{ fontSize: 12.5, opacity: .85, marginTop: 4 }}>
+                Régularité <strong>{regularite.actuelle} mois</strong>
+                {" · "}Record <strong>{regularite.record} mois</strong>
               </div>
             </div>
-            <AvatarStatutMembre sexe={membre.sexe} aJour={membre.statut_cotisation === "a_jour"} />
           </div>
 
           {totalDuAnnee > 0 && (
-            <div style={{ position: "relative", marginTop: 18 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, opacity: .85, marginBottom: 6 }}>
-                <span>Cotisations {anneeCourante}</span>
-                <span>{montant(totalPayeAnnee)} / {montant(totalDuAnnee)} FCFA</span>
+            <div style={{ position: "relative", marginTop: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, opacity: .88, marginBottom: 5 }}>
+                <span>Cotisations {anneeCourante} · {pourcentageAnnee} %</span>
+                <span>{montant(totalPayeAnnee)} / {montant(totalDuAnnee)} F</span>
               </div>
-              <div style={{ height: 8, borderRadius: 999, background: "rgba(255,255,255,.22)", overflow: "hidden" }}>
+              <div style={{ height: 6, borderRadius: 999, background: "rgba(255,255,255,.22)", overflow: "hidden" }}>
                 <div style={{
                   height: "100%", width: `${Math.min(pourcentageAnnee, 100)}%`,
                   background: "#fff", borderRadius: 999, transition: "width .3s ease",
                 }} />
               </div>
-              <div style={{ fontSize: 11.5, opacity: .78, marginTop: 4 }}>{pourcentageAnnee}% réglé</div>
             </div>
           )}
         </div>
@@ -1740,31 +1775,39 @@ function MembreCotisations({ membre }) {
         </div>
       )}
 
-      {/* ---- Paiement d'avance : membre à jour, mois restants dans l'année ---- */}
-      {moyens.length > 0 && cotisationsImpayees.length === 0
-        && Number(params.montant_cotisation || 0) > 0
-        && !declarations.some((d) => d.jusqua_periode)
-        && moisJusquaDecembre().some((p) => !periodiques.some((c) => c.periode === p)) && (
+      {/* ---- Payer : un seul bouton pour tout ce qui peut être réglé ---- */}
+      {moyens.length > 0 && optionsPaiement.length > 0 && (
         <div style={{
           display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap",
           background: "#fff", border: `1px solid ${C.border}`, borderRadius: R.lg,
           padding: "14px 16px", marginBottom: 16, fontFamily: POLICE_MEMBRE,
         }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>Vous êtes à jour 👏</div>
-            <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 2 }}>
-              Vous pouvez régler d'avance les mois suivants, jusqu'à décembre.
+          <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0, flex: 1 }}>
+            <div style={{ display: "flex" }}>
+              {moyens.slice(0, 3).map((m, i) => (
+                <div key={m.id} style={{ marginLeft: i ? -10 : 0, borderRadius: 12, boxShadow: "0 0 0 2px #fff" }}>
+                  <PastilleMoyen moyen={m} taille={34} />
+                </div>
+              ))}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700 }}>
+                {cotisationsImpayees.length === 0 ? "Vous êtes à jour 👏" : "Payer une cotisation"}
+              </div>
+              <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 2 }}>
+                Montant fixé automatiquement{moyenLien ? " dans Wave" : ""}.
+              </div>
             </div>
           </div>
           <button
-            onClick={() => setDeclarationOuverte([])}
+            onClick={lancerPaiement}
             style={{
-              background: PALETTE.blue50, border: `1.5px solid ${C.primary}`, color: C.primary,
-              borderRadius: 10, padding: "10px 16px", cursor: "pointer",
-              fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
+              background: C.primary, border: "none", color: "#fff",
+              borderRadius: 10, padding: "11px 18px", cursor: "pointer",
+              fontFamily: "inherit", fontSize: 14, fontWeight: 700,
             }}
           >
-            Payer d'avance
+            {moyenLien ? "Payer par Wave" : "Payer"}
           </button>
         </div>
       )}
@@ -1817,7 +1860,7 @@ function MembreCotisations({ membre }) {
                           fontFamily: "inherit", fontSize: 13.5, fontWeight: 700,
                         }}
                       >
-                        {waveEnCours === c.id ? "Redirection…" : libelleWave(reste)}
+                        {waveEnCours === c.id ? "Redirection…" : libelleWave(reste, true)}
                       </button>
                     )}
 
@@ -1868,9 +1911,6 @@ function MembreCotisations({ membre }) {
         </div>
       )}
 
-      {moyens.length > 0 && (cotisationsImpayees.length > 0 || exceptionnellesImpayees.length > 0) && (
-        <MoyensPaiementApercu moyens={moyens} />
-      )}
 
       {waveErreur && (
         <div style={{ background: C.dangerSoft, color: C.danger, borderRadius: 10, padding: 12, fontSize: 13, marginBottom: 14 }}>
@@ -2031,6 +2071,14 @@ function MembreCotisations({ membre }) {
             );
           })}
         </div>
+      )}
+
+      {choixPaiementOuvert && (
+        <ChoixPaiement
+          options={optionsPaiement}
+          onChoisir={(o) => { setChoixPaiementOuvert(false); o.ouvrir(); }}
+          onClose={() => setChoixPaiementOuvert(false)}
+        />
       )}
 
       {declarationOuverte && (
@@ -3203,6 +3251,67 @@ function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null, onOuvrirLien =
   );
 }
 
+// « Que voulez-vous payer ? » : cotisations dues, paiement d'avance,
+// cotisations exceptionnelles. Le montant est fixé ensuite, dans la fenêtre
+// « J'ai payé », et transmis à Wave.
+function ChoixPaiement({ options, onChoisir, onClose }) {
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed", inset: 0, zIndex: 200, background: "rgba(10,20,40,.5)",
+        display: "flex", alignItems: "flex-end", justifyContent: "center", fontFamily: POLICE_MEMBRE,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: 480, background: C.surface,
+          borderRadius: `${R.xl}px ${R.xl}px 0 0`, padding: "18px 16px 24px",
+          boxShadow: SHADOW.lg, maxHeight: "85vh", overflowY: "auto",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div style={{ fontSize: 17, fontWeight: 700 }}>Que voulez-vous payer ?</div>
+          <button onClick={onClose} aria-label="Fermer" style={{ background: "none", border: "none", cursor: "pointer", color: C.textSubtle, display: "flex", padding: 4 }}>
+            <IconeFermer size={20} />
+          </button>
+        </div>
+        {options.map((o) => {
+          const Icone = o.icone;
+          return (
+            <button
+              key={o.cle}
+              onClick={() => onChoisir(o)}
+              style={{
+                width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left",
+                background: C.bg, border: `1px solid ${C.border}`, borderRadius: R.lg,
+                padding: "13px 14px", marginBottom: 8, cursor: "pointer", fontFamily: "inherit", color: C.text,
+              }}
+            >
+              <div style={{
+                width: 38, height: 38, borderRadius: 11, flexShrink: 0,
+                background: PALETTE.blue50, color: C.primary,
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
+                <Icone size={19} />
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14.5, fontWeight: 700 }}>{o.titre}</div>
+                <div style={{ fontSize: 12.5, color: C.textSubtle, marginTop: 2 }}>{o.detail}</div>
+              </div>
+              {o.montant != null && (
+                <div style={{ fontSize: 14, fontWeight: 700, whiteSpace: "nowrap" }}>{montant(o.montant)} F</div>
+              )}
+              <ChevronRight size={18} color={C.textSubtle} style={{ flexShrink: 0 }} />
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function MoyensPaiementApercu({ moyens }) {
   return (
     <section style={{
@@ -3301,7 +3410,9 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
     ...moisAvance.map(() => montantMensuel),
   ].filter((m) => m > 0);
   const saisi = parseInt(montantSaisi, 10) || 0;
-  const commission = commissionMembre(
+  // Cotisations exceptionnelles : jamais de commission Babamoo.
+  const sansFrais = liste.length > 0 && liste.every((c) => c.type === "exceptionnelle");
+  const commission = sansFrais ? 0 : commissionMembre(
     saisi === restant ? montantsEcheances : [saisi], bareme, moyenChoisi?.type
   );
   const aEnvoyer = saisi + commission;

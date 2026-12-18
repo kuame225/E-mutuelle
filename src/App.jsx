@@ -2993,6 +2993,22 @@ function BoutonCopier({ valeur, libelle = "Copier le numéro" }) {
 const EST_IOS = typeof navigator !== "undefined"
   && /iPad|iPhone|iPod/.test(navigator.userAgent || "");
 
+// Lien Wave Business avec le montant déjà rempli : pay.wave.com/m/…?amount=…
+// Le membre arrive sur la page Wave avec la somme exacte (frais compris).
+// Tout autre lien, ou un montant absent, est rendu tel quel.
+function lienAvecMontant(lien, montantFcfa) {
+  const m = Math.round(Number(montantFcfa));
+  if (!lien || !m || m <= 0) return lien;
+  try {
+    const u = new URL(lien.trim());
+    if (u.hostname !== "pay.wave.com" || !u.pathname.startsWith("/m/")) return lien;
+    u.searchParams.set("amount", String(m));
+    return u.toString();
+  } catch {
+    return lien;
+  }
+}
+
 // Numéro, code USSD, instructions et lien d'un moyen de paiement — partagé
 // par la carte « Comment payer » et la fenêtre de déclaration.
 // montantAPayer (facultatif) : affiche le montant exact avec un bouton Copier.
@@ -3061,7 +3077,7 @@ function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null }) {
 
       {moyen.lien && (
         <a
-          href={moyen.lien} target="_blank" rel="noreferrer"
+          href={lienAvecMontant(moyen.lien, montantAPayer)} target="_blank" rel="noreferrer"
           style={{
             display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10,
             fontSize: 12.5, fontWeight: 600, color: C.primary, textDecoration: "none",

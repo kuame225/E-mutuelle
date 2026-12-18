@@ -1327,6 +1327,99 @@ function AvatarStatutMembre({ sexe, aJour, hauteur = 96 }) {
   );
 }
 
+// Paiement Wave commencé (lien ouvert) mais pas encore déclaré : au retour
+// dans « Mes cotisations », le membre confirme ou non en une touche.
+function PaiementWaveEnCours({ membre, onDeclare }) {
+  const [pc, setPc] = useState(null);
+  const [enCours, setEnCours] = useState(false);
+  const [message, setMessage] = useState("");
+  const [erreur, setErreur] = useState("");
+
+  useEffect(() => {
+    let actif = true;
+    const depuis = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+    supabase
+      .from("paiements_en_cours")
+      .select("id, montant, montant_envoye, created_at")
+      .eq("membre_id", membre.id)
+      .eq("statut", "ouvert")
+      .gte("created_at", depuis)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .then(({ data }) => { if (actif) setPc(data?.[0] || null); });
+    return () => { actif = false; };
+  }, [membre.id]);
+
+  async function repondre(paye) {
+    setEnCours(true);
+    setErreur("");
+    const { error } = paye
+      ? await supabase.rpc("confirmer_paiement_en_cours", { p_id: pc.id })
+      : await supabase.rpc("cloturer_paiement_en_cours", { p_id: pc.id, p_paye: false });
+    setEnCours(false);
+    if (error) { setErreur(error.message); return; }
+    setPc(null);
+    if (paye) {
+      setMessage("Déclaration envoyée au Bureau. Votre reçu arrivera dès qu'il l'aura confirmée.");
+      onDeclare?.();
+    }
+  }
+
+  if (message) {
+    return (
+      <div style={{
+        background: C.successSoft, color: C.success, borderRadius: R.xl,
+        padding: "14px 16px", marginBottom: 16, fontSize: 13.5, fontWeight: 600,
+      }}>
+        {message}
+      </div>
+    );
+  }
+  if (!pc) return null;
+
+  const heure = new Date(pc.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div style={{
+      background: C.surface, border: `1.5px solid ${C.success}`, borderRadius: R.xl,
+      padding: 18, marginBottom: 16, boxShadow: SHADOW.sm,
+    }}>
+      <div style={{ fontSize: 12, color: C.success, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".02em" }}>
+        Paiement Wave en cours
+      </div>
+      <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+        Avez-vous payé {montant(pc.montant_envoye)} FCFA par Wave ?
+      </div>
+      <div style={{ fontSize: 13, color: C.textMuted, marginTop: 4, lineHeight: 1.5 }}>
+        Vous avez ouvert le lien de paiement à {heure}. Si vous avez payé, confirmez-le :
+        le Bureau sera prévenu et votre reçu suivra.
+      </div>
+      {erreur && <div style={{ color: C.danger, fontSize: 13, marginTop: 8 }}>{erreur}</div>}
+      <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+        <button
+          onClick={() => repondre(true)} disabled={enCours}
+          style={{
+            flex: "1 1 180px", background: C.success, border: "none", color: "#fff",
+            borderRadius: 10, padding: "12px 16px", cursor: "pointer",
+            fontFamily: "inherit", fontSize: 14, fontWeight: 700,
+          }}
+        >
+          {enCours ? "Envoi…" : "Oui, j'ai payé"}
+        </button>
+        <button
+          onClick={() => repondre(false)} disabled={enCours}
+          style={{
+            flex: "0 1 auto", background: "#fff", border: `1px solid ${C.border}`, color: C.textMuted,
+            borderRadius: 10, padding: "12px 16px", cursor: "pointer",
+            fontFamily: "inherit", fontSize: 13.5, fontWeight: 600,
+          }}
+        >
+          Non, je n'ai pas payé
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function MembreCotisations({ membre }) {
   const { params } = useParametrage();
   const [cotisations, setCotisations] = useState([]);
@@ -1597,6 +1690,9 @@ function MembreCotisations({ membre }) {
           )}
         </div>
       )}
+
+      {/* ---- Paiement Wave commencé mais pas encore déclaré ---- */}
+      <PaiementWaveEnCours membre={membre} onDeclare={charger} />
 
       {/* ---- Action prioritaire : la cotisation la plus urgente à régler ---- */}
       {cotisationPrioritaire && (
@@ -2996,6 +3092,15 @@ const EST_IOS = typeof navigator !== "undefined"
 // Lien Wave Business avec le montant déjà rempli : pay.wave.com/m/…?amount=…
 // Le membre arrive sur la page Wave avec la somme exacte (frais compris).
 // Tout autre lien, ou un montant absent, est rendu tel quel.
+function estLienWave(lien) {
+  try {
+    const u = new URL((lien || "").trim());
+    return u.hostname === "pay.wave.com" && u.pathname.startsWith("/m/");
+  } catch {
+    return false;
+  }
+}
+
 function lienAvecMontant(lien, montantFcfa) {
   const m = Math.round(Number(montantFcfa));
   if (!lien || !m || m <= 0) return lien;
@@ -3012,7 +3117,7 @@ function lienAvecMontant(lien, montantFcfa) {
 // Numéro, code USSD, instructions et lien d'un moyen de paiement — partagé
 // par la carte « Comment payer » et la fenêtre de déclaration.
 // montantAPayer (facultatif) : affiche le montant exact avec un bouton Copier.
-function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null }) {
+function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null, onOuvrirLien = null }) {
   const ussd = (moyen.code_ussd || "").replace(/\s+/g, "");
   const ligne = {
     display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
@@ -3078,6 +3183,7 @@ function DetailsMoyen({ moyen, fond = C.bg, montantAPayer = null }) {
       {moyen.lien && (
         <a
           href={lienAvecMontant(moyen.lien, montantAPayer)} target="_blank" rel="noreferrer"
+          onClick={() => { if (onOuvrirLien) onOuvrirLien(); }}
           style={{
             display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10,
             fontSize: 12.5, fontWeight: 600, color: C.primary, textDecoration: "none",
@@ -3207,6 +3313,40 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState("");
 
+  // Paiement Wave « en cours » : enregistré quand le membre touche le lien,
+  // pour que le Bureau sache qu'un paiement se prépare et qu'au retour dans
+  // Babamoo, le membre n'ait plus qu'à confirmer.
+  const [paiementEnCoursId, setPaiementEnCoursId] = useState(null);
+  const [retourDePaiement, setRetourDePaiement] = useState(false);
+
+  function signalerOuvertureLien() {
+    const m = parseInt(montantSaisi, 10);
+    if (!m || m <= 0 || !moyenChoisi) return;
+    setRetourDePaiement(false);
+    supabase.rpc("ouvrir_paiement_en_cours", {
+      p_organisation_id: membre.organisation_id,
+      p_moyen_paiement_id: moyenChoisi.id,
+      p_montant: m,
+      p_montant_envoye: m + commission,
+      p_cotisation_id: (groupe || avance) ? null : (liste[0]?.id || null),
+      p_cotisation_ids: (groupe || avance) ? liste.map((c) => c.id) : null,
+      p_jusqua_periode: avance ? jusqua : null,
+    }).then(({ data, error }) => { if (!error && data) setPaiementEnCoursId(data); });
+  }
+
+  useEffect(() => {
+    if (!paiementEnCoursId) return;
+    function auRetour() {
+      if (document.visibilityState === "visible") setRetourDePaiement(true);
+    }
+    document.addEventListener("visibilitychange", auRetour);
+    window.addEventListener("focus", auRetour);
+    return () => {
+      document.removeEventListener("visibilitychange", auRetour);
+      window.removeEventListener("focus", auRetour);
+    };
+  }, [paiementEnCoursId]);
+
   function choisirPreuve(e) {
     const f = e.target.files?.[0];
     e.target.value = "";
@@ -3275,6 +3415,9 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
       );
       return;
     }
+    if (paiementEnCoursId) {
+      await supabase.rpc("cloturer_paiement_en_cours", { p_id: paiementEnCoursId, p_paye: true });
+    }
     onDone();
   }
 
@@ -3321,6 +3464,43 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
         </div>
 
         <div style={{ padding: "20px 22px 22px" }}>
+          {/* ---- Retour du paiement Wave : une seule touche pour déclarer ---- */}
+          {retourDePaiement && (
+            <div style={{
+              background: C.successSoft, border: `1.5px solid ${C.success}55`, borderRadius: 14,
+              padding: "14px 15px", marginBottom: 16,
+            }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, color: C.text }}>
+                Avez-vous payé {montant((parseInt(montantSaisi, 10) || 0) + commission)} FCFA par Wave ?
+              </div>
+              <div style={{ fontSize: 12.5, color: C.textMuted, marginTop: 4, lineHeight: 1.5 }}>
+                Si oui, envoyez votre déclaration : le Bureau la confirmera et votre reçu arrivera.
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                <button
+                  onClick={envoyer} disabled={enCours}
+                  style={{
+                    flex: "1 1 180px", background: C.success, border: "none", color: "#fff",
+                    borderRadius: 10, padding: "11px 14px", cursor: "pointer",
+                    fontFamily: "inherit", fontSize: 14, fontWeight: 700,
+                  }}
+                >
+                  {enCours ? "Envoi…" : "Oui, envoyer ma déclaration"}
+                </button>
+                <button
+                  onClick={() => setRetourDePaiement(false)}
+                  style={{
+                    flex: "0 1 auto", background: "#fff", border: `1px solid ${C.border}`, color: C.textMuted,
+                    borderRadius: 10, padding: "11px 14px", cursor: "pointer",
+                    fontFamily: "inherit", fontSize: 13.5, fontWeight: 600,
+                  }}
+                >
+                  Pas encore
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* ---- Récapitulatif ---- */}
           <div style={{
             display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -3459,7 +3639,10 @@ function DeclarationPaiementModal({ cotisation, cotisations, membre, moyens, per
                       Envoyez {montant(aEnvoyer)} FCFA au
                     </div>
                   )}
-                  <DetailsMoyen moyen={choisi} fond="#fff" montantAPayer={aEnvoyer} />
+                  <DetailsMoyen
+                    moyen={choisi} fond="#fff" montantAPayer={aEnvoyer}
+                    onOuvrirLien={estLienWave(choisi.lien) ? signalerOuvertureLien : null}
+                  />
                 </div>
               </div>
             );

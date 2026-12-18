@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Loader2, AlertCircle, CheckCircle2, X, Check, Clock, Image as ImageIcon, AlertTriangle,
+  Smartphone, BellRing,
 } from "lucide-react";
 import { notifierMembre } from "./notifier";
 import { supabase } from "./supabaseClient";
@@ -41,6 +42,18 @@ function depuisQuand(date) {
   return `${j} jour${j > 1 ? "s" : ""}`;
 }
 
+// Lien Wave ouvert par le membre : il est affiché ici tant qu'il n'est
+// ni déclaré ni abandonné, et au plus 48 h (le serveur l'expire ensuite).
+const DELAI_LIEN_OUVERT_H = 48;
+
+function ilYa(date) {
+  const min = Math.floor((Date.now() - new Date(date).getTime()) / 6e4);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const h = Math.floor(min / 60);
+  return `il y a ${h} h`;
+}
+
 const FILTRES = [
   { id: "en_attente", label: "En attente" },
   { id: "confirmee",  label: "Confirmées" },
@@ -64,6 +77,22 @@ export default function DeclarationsPaiementPage() {
   const [motifRejet, setMotifRejet] = useState("");
   const [enCours, setEnCours] = useState(false);
   const [message, setMessage] = useState(null);
+  const [liensOuverts, setLiensOuverts] = useState([]);
+
+  // Liens Wave ouverts mais pas encore déclarés : simple information pour
+  // le Bureau. Erreur silencieuse si la table n'existe pas encore.
+  async function chargerLiensOuverts() {
+    const depuis = new Date(Date.now() - DELAI_LIEN_OUVERT_H * 36e5).toISOString();
+    const { data, error } = await supabase
+      .from("paiements_en_cours")
+      .select("id, montant_envoye, created_at, rappel_envoye_le, membres(nom)")
+      .eq("organisation_id", params.organisation_id)
+      .eq("statut", "ouvert")
+      .gte("created_at", depuis)
+      .order("created_at", { ascending: false });
+    if (error) { console.warn("[Paiements déclarés] liens ouverts :", error.message); setLiensOuverts([]); return; }
+    setLiensOuverts(data || []);
+  }
 
   async function charger() {
     setLoading(true);
@@ -77,6 +106,7 @@ export default function DeclarationsPaiementPage() {
     if (error) setMessage({ type: "err", texte: error.message });
     setDeclarations(data || []);
     setLoading(false);
+    if (filtre === "en_attente") chargerLiensOuverts();
   }
 
   useEffect(() => {
@@ -425,6 +455,37 @@ export default function DeclarationsPaiementPage() {
         ))}
       </nav>
 
+      {filtre === "en_attente" && liensOuverts.length > 0 && (
+        <section className="dp-liens">
+          <div className="dp-liens-tete">
+            <Smartphone size={16} />
+            <span>Liens Wave ouverts, pas encore déclarés ({liensOuverts.length})</span>
+          </div>
+          <p className="dp-liens-aide">
+            Ces {mot("membres").toLowerCase()} ont ouvert le lien de paiement Wave sans confirmer ensuite.
+            Si l'argent apparaît sur votre relevé Wave, demandez-leur de confirmer dans « Mes cotisations ».
+            Un rappel leur est envoyé automatiquement après 30 minutes.
+          </p>
+          <ul className="dp-liens-liste">
+            {liensOuverts.map((p) => (
+              <li key={p.id} className="dp-lien">
+                <div className="dp-lien-corps">
+                  <div className="dp-lien-nom">{p.membres?.nom || "—"}</div>
+                  <div className="dp-lien-meta">
+                    Ouvert à {new Date(p.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                    {" "}({ilYa(p.created_at)})
+                    {p.rappel_envoye_le && (
+                      <span className="dp-lien-rappel"><BellRing size={11} /> rappel envoyé</span>
+                    )}
+                  </div>
+                </div>
+                <strong className="dp-lien-montant">{montant(p.montant_envoye)} FCFA</strong>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {loading ? (
         <div className="dp-skel" />
       ) : declarations.length === 0 ? (
@@ -706,6 +767,28 @@ const CSS = `
 }
 .dp-btn-rejeter:hover:not(:disabled){ background:#FEE2E2; color:${C.danger}; }
 .dp-actions button:disabled{ opacity:.6; cursor:not-allowed; }
+
+/* ---- Liens Wave ouverts ---- */
+.dp-liens{
+  background:#F0FDF4; border:1px solid #BBF7D0; border-radius:${R.xl}px;
+  padding:${S.md}px ${S.lg}px;
+}
+.dp-liens-tete{ display:flex; align-items:center; gap:8px; font-size:14px; font-weight:700; color:#15803D; }
+.dp-liens-aide{ font-size:12.5px; line-height:1.5; color:${C.textMuted}; margin:6px 0 10px; }
+.dp-liens-liste{ list-style:none; margin:0; padding:0; }
+.dp-lien{
+  display:flex; align-items:center; gap:${S.md}px; flex-wrap:wrap;
+  padding:9px 0; border-top:1px solid #DCFCE7;
+}
+.dp-lien-corps{ flex:1; min-width:160px; }
+.dp-lien-nom{ font-size:14px; font-weight:600; }
+.dp-lien-meta{ font-size:12.5px; color:${C.textSubtle}; margin-top:2px; }
+.dp-lien-rappel{
+  display:inline-flex; align-items:center; gap:4px; margin-left:8px;
+  background:#DCFCE7; color:#15803D; border-radius:${R.pill}px;
+  padding:1px 8px; font-size:11.5px; font-weight:600;
+}
+.dp-lien-montant{ font-size:14px; }
 
 /* ---- Modale (rejet) ---- */
 .dp-overlay{

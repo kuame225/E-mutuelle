@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import {
   ArrowRight, ArrowLeft, ShieldCheck,
-  HandHeart, Users, Loader2, AlertCircle, CheckCircle2,
+  HandHeart, Users, Loader2, AlertCircle, CheckCircle2, Eye, EyeOff,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { supabase } from "./supabaseClient";
@@ -15,6 +15,7 @@ export default function LoginScreen({ onAdhesion, onBack }) {
   const { mot, type } = useVocabulaire();
   const [identifiant, setIdentifiant] = useState("");
   const [password, setPassword] = useState("");
+  const [voirMotDePasse, setVoirMotDePasse] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -176,11 +177,24 @@ export default function LoginScreen({ onAdhesion, onBack }) {
             </Field>
 
             <Field label="Mot de passe" htmlFor="password">
-              <input
-                id="password" type="password" required autoComplete="current-password"
-                value={password} onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••" className="input"
-              />
+              {/* Masqué par défaut ; l'œil permet de vérifier ce qu'on a tapé. */}
+              <div className="champ-mdp">
+                <input
+                  id="password" type={voirMotDePasse ? "text" : "password"} required
+                  autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  value={password} onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••" className="input input-mdp"
+                />
+                <button
+                  type="button" className="oeil-mdp"
+                  onClick={() => setVoirMotDePasse((v) => !v)}
+                  aria-label={voirMotDePasse ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  aria-pressed={voirMotDePasse}
+                  title={voirMotDePasse ? "Masquer" : "Afficher"}
+                >
+                  {voirMotDePasse ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
             </Field>
 
             <Alerts error={error} notice={notice} />
@@ -604,6 +618,17 @@ const CSS = `
 .input::placeholder{ color:${PALETTE.grey300}; }
 .input:hover{ border-color:${PALETTE.grey300}; }
 .input:focus{ border-color:${C.primary}; box-shadow:${SHADOW.focus}; }
+.champ-mdp{ position:relative; }
+.input-mdp{ padding-right:52px; }
+/* Masque l'œil natif d'Edge, pour n'en garder qu'un */
+.input-mdp::-ms-reveal, .input-mdp::-ms-clear{ display:none; }
+.oeil-mdp{
+  position:absolute; top:50%; right:6px; transform:translateY(-50%);
+  width:42px; height:42px; border-radius:${R.sm}px;
+  display:flex; align-items:center; justify-content:center;
+  background:none; border:none; cursor:pointer; color:${C.textSubtle};
+}
+.oeil-mdp:hover{ color:${C.primary}; background:${PALETTE.blue50}; }
 
 .btn{
   display:flex; align-items:center; justify-content:center; gap:8px;

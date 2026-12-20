@@ -3,8 +3,9 @@ import {
   LogOut, UserCircle2, ArrowLeft, PowerOff, ShieldOff, ShieldCheck, CheckCircle2,
   Users2, GraduationCap, Award, FileBarChart2, WifiOff, AlertTriangle,
   Smartphone, Wallet, Copy, Check, ExternalLink, Phone, ImagePlus, X as IconeFermer,
-  ChevronRight, CalendarClock, HeartHandshake,
+  ChevronRight, CalendarClock, HeartHandshake, BellRing,
 } from "lucide-react";
+import { pushDisponible, pushAutorise, pushRefuse, activerNotificationsAdmin } from "./push";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { supabase } from "./supabaseClient";
 import { sauverCache, lireCache, ressembleAUneCoupureReseau } from "./offlineCache";
@@ -866,6 +867,7 @@ function Shell() {
       onSignOut={signOut}
       onEspaceMembre={peutBasculer ? versEspaceMembre : null}
     >
+      <BandeauNotificationsAdmin userId={session?.user?.id} />
       {!pageAdminOuverte ? (
         <div style={{ padding: 28 }}>
           {!moduleOuvert
@@ -3307,6 +3309,102 @@ function ChoixPaiement({ options, onChoisir, onClose }) {
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+// Notifications des responsables (paiements déclarés, adhésions…) :
+// sans elles, le Bureau n'est prévenu de rien. Le bandeau reste en haut de
+// l'espace administrateur tant qu'elles ne sont pas activées sur cet
+// appareil. Si elles le sont déjà, on réenregistre l'appareil sans rien
+// afficher (un appareil autorisé côté membre n'est pas forcément inscrit
+// côté responsables).
+const CLE_PLUS_TARD_NOTIF = "babamoo_notif_admin_plus_tard";
+
+function BandeauNotificationsAdmin({ userId }) {
+  const etatInitial = () => !pushDisponible() ? "indisponible"
+    : pushAutorise() ? "actif" : pushRefuse() ? "refuse" : "a_activer";
+  const [etat, setEtat] = useState(etatInitial);
+  const [enCours, setEnCours] = useState(false);
+  const [message, setMessage] = useState("");
+  const [masque, setMasque] = useState(() => {
+    try {
+      const t = Number(localStorage.getItem(CLE_PLUS_TARD_NOTIF) || 0);
+      return Date.now() - t < 3 * 24 * 3600 * 1000;   // « Plus tard » : 3 jours
+    } catch { return false; }
+  });
+
+  useEffect(() => {
+    if (userId && etat === "actif") activerNotificationsAdmin(userId).catch(() => {});
+  }, [userId, etat]);
+
+  if (!userId || masque || etat === "actif" || etat === "indisponible") return null;
+
+  async function activer() {
+    setEnCours(true);
+    setMessage("");
+    try {
+      const r = await activerNotificationsAdmin(userId);
+      if (r.ok) setEtat("actif");
+      else if (r.motif === "refuse") setEtat(pushRefuse() ? "refuse" : "a_activer");
+      else setMessage("L'activation n'a pas abouti. Réessayez dans un instant.");
+    } catch {
+      setMessage("L'activation n'a pas abouti. Réessayez dans un instant.");
+    }
+    setEnCours(false);
+  }
+
+  function plusTard() {
+    try { localStorage.setItem(CLE_PLUS_TARD_NOTIF, String(Date.now())); } catch { /* sans effet */ }
+    setMasque(true);
+  }
+
+  const refuse = etat === "refuse";
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap",
+      margin: "16px 20px 0", padding: "12px 14px", borderRadius: R.lg,
+      background: refuse ? "#FFF7ED" : PALETTE.blue50,
+      border: `1px solid ${refuse ? "#FED7AA" : PALETTE.blue100}`,
+      color: refuse ? "#9A3412" : C.text,
+    }}>
+      <BellRing size={20} color={refuse ? "#C2410C" : C.primary} style={{ flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: 200, fontSize: 13, lineHeight: 1.5 }}>
+        <strong>
+          {refuse ? "Notifications bloquées sur cet appareil" : "Activez les notifications"}
+        </strong>
+        <div style={{ color: refuse ? "#9A3412" : C.textMuted }}>
+          {refuse
+            ? "Autorisez-les pour Babamoo dans les réglages du navigateur ou du téléphone, puis rouvrez l'application."
+            : "Soyez prévenu sur ce téléphone à chaque paiement déclaré et à chaque demande d'adhésion."}
+        </div>
+        {message && <div style={{ color: C.danger, marginTop: 4 }}>{message}</div>}
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          onClick={plusTard}
+          style={{
+            background: "none", border: `1.5px solid ${C.border}`, color: C.textMuted,
+            borderRadius: 9, padding: "8px 12px", cursor: "pointer",
+            fontFamily: "inherit", fontSize: 12.5, fontWeight: 600,
+          }}
+        >
+          Plus tard
+        </button>
+        {!refuse && (
+          <button
+            onClick={activer}
+            disabled={enCours}
+            style={{
+              background: C.primary, border: "none", color: "#fff",
+              borderRadius: 9, padding: "8px 14px", cursor: "pointer",
+              fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, opacity: enCours ? .7 : 1,
+            }}
+          >
+            {enCours ? "Activation…" : "Activer"}
+          </button>
+        )}
       </div>
     </div>
   );
